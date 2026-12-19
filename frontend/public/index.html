@@ -33,10 +33,29 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
+    <style>
+      /* Full-screen loader, shown from the first paint until the app is ready. */
+      #app-loader { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 22px; background: #0F172A; color: #CCFF00;
+        font-family: "Plus Jakarta Sans", system-ui, sans-serif; transition: opacity .35s ease, visibility .35s ease; }
+      #app-loader.hide { opacity: 0; visibility: hidden; }
+      #app-loader .loader-logo { width: 88px; height: 88px; animation: loader-bounce 1.1s ease-in-out infinite; }
+      #app-loader .loader-name { font-size: 26px; font-weight: 800; letter-spacing: .04em; }
+      #app-loader .loader-track { width: 160px; height: 6px; border-radius: 6px; background: #1E293B; overflow: hidden; }
+      #app-loader .loader-bar { width: 40%; height: 100%; border-radius: 6px; background: #CCFF00; animation: loader-slide 1.1s ease-in-out infinite; }
+      @keyframes loader-bounce { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-14px) rotate(4deg); } }
+      @keyframes loader-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+      @media (prefers-reduced-motion: reduce) { #app-loader .loader-logo, #app-loader .loader-bar { animation: none; } }
+    </style>
     <title>UniPocket — Student Financial Suite</title>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
+    <div id="app-loader" role="status" aria-live="polite" aria-label="Loading UniPocket">
+      <svg class="loader-logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#CCFF00" stroke="#000" stroke-width="3"/><path d="M14 22h34a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4V24" fill="none" stroke="#000" stroke-width="4" stroke-linejoin="round"/><circle cx="42" cy="35" r="3.5" fill="#000"/></svg>
+      <div class="loader-name">UniPocket</div>
+      <div class="loader-track"><div class="loader-bar"></div></div>
+    </div>
     <div id="root"></div>
   </body>
 </html>
