@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, request
 
-from .. import db, validation as v
+from .. import db, expense_parser, validation as v
 from ..security import require_auth
 
 bp = Blueprint("coach", __name__, url_prefix="/api/coach")
@@ -112,5 +112,13 @@ def chat():
     message = v.text(v.body(request), "message", "Message", max_len=500)
     with db.transaction() as cur:
         spent, limits, goals = _snapshot(cur, g.user["student_id"])
+        cur.execute("SELECT name FROM categories WHERE student_id = %s ORDER BY name", (g.user["student_id"],))
+        category_names = [r["name"] for r in cur.fetchall()]
+    # "I spent 250 on lunch" becomes a draft the client asks the user to confirm. Nothing is saved here.
+    draft = expense_parser.parse_expense(message, category_names, today=datetime.now(IST).date())
+    if draft:
+        where = f" in {draft['category']}" if draft["category"] else ""
+        return jsonify({"reply": f"Log ₹{draft['amount']:g} for {draft['title']}{where}?", "expense": draft,
+                        "categories": category_names})
     first_name = g.user["name"].split()[0]
     return jsonify({"reply": reply_for(message, first_name, spent, limits, goals)})

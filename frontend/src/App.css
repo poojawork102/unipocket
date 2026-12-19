@@ -1115,3 +1115,19 @@ button.setup-step-bubble:disabled { cursor: wait; }
 footer .link-btn { font-size: 12px; }
 
 svg { display: inline-block; vertical-align: middle; }
+
+/* ---- Voice and draft cards in chat ---- */
+.chat-input-bar .mic-btn { padding: 0 14px; background: var(--muted); color: var(--fg); display: flex; align-items: center; }
+.chat-input-bar .mic-btn.on { background: var(--destructive); color: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { opacity: 0.65; } }
+@media (prefers-reduced-motion: reduce) { .chat-input-bar .mic-btn.on { animation: none; } }
+.draft-card { margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.draft-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.draft-row span, .draft-row label { opacity: 0.7; }
+.draft-row .nb-select { padding: 4px 8px; font-size: 13px; max-width: 150px; }
+.draft-actions { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.draft-actions .nb-btn { padding: 6px 14px; }
+.draft-done { font-weight: 700; color: var(--accent); }
+.draft-card[data-status="dismissed"] { opacity: 0.6; }
+.chat-input-bar input { min-width: 0; }
+.chat-input-bar button { flex-shrink: 0; }

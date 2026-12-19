@@ -3,7 +3,7 @@ import {
   Wallet, PlusCircle, ArrowUpRight,
   PiggyBank, Target, Lightbulb, Moon, Sun, SignOut,
   UserPlus, SignIn, ChatCircleText, CalendarBlank, User, X,
-  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle, WarningCircle, Info
+  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle, WarningCircle, Info, Microphone, Stop
 } from "@phosphor-icons/react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from "recharts";
 import api, {
@@ -505,22 +505,78 @@ function AppMain() {
 
   // ---- Coach chat ----
 
-  const handleSendChat = async (e) => {
-    e.preventDefault();
-    if (!chatInput.trim()) return;
-    const userMsg = chatInput;
+  const sendChatMessage = async (text) => {
+    const userMsg = text.trim();
+    if (!userMsg || chatLoading) return;
     setChatLog(prev => [...prev, { sender: "user", text: userMsg }]);
     setChatInput("");
     setChatLoading(true);
     try {
       const res = await api.post("/coach/chat", { message: userMsg });
-      setChatLog(prev => [...prev, { sender: "ai", text: res.data.reply }]);
+      const { reply, expense, categories } = res.data;
+      setChatLog(prev => [...prev, expense
+        ? { sender: "ai", text: reply, draft: { ...expense, category: expense.category || categories[0] || "", status: "pending" } }
+        : { sender: "ai", text: reply }]);
     } catch (err) {
       setChatLog(prev => [...prev, { sender: "ai", text: errorMessage(err, "I ran into a server error. Please retry.") }]);
     } finally {
       setChatLoading(false);
     }
   };
+
+  const handleSendChat = (e) => { e.preventDefault(); sendChatMessage(chatInput); };
+
+  const updateDraft = (idx, patch) =>
+    setChatLog(prev => prev.map((m, i) => (i === idx ? { ...m, draft: { ...m.draft, ...patch } } : m)));
+
+  const confirmDraft = async (idx) => {
+    const d = chatLog[idx].draft;
+    updateDraft(idx, { status: "saving" });
+    try {
+      await createExpense({ title: d.title, amount: d.amount, category: d.category, date: d.date });
+      updateDraft(idx, { status: "saved" });
+    } catch (err) {
+      updateDraft(idx, { status: "pending" });
+      notifyError(err, "Couldn't log that expense.");
+    }
+  };
+
+  // Voice input: the browser's built-in speech recognition, nothing is uploaded as audio.
+  const SpeechRecognitionApi = typeof window !== "undefined" ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef(null);
+
+  const toggleMic = () => {
+    if (listening) { recognitionRef.current?.stop(); return; }
+    const rec = new SpeechRecognitionApi();
+    rec.lang = "en-IN";
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    let finalText = "";
+    rec.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const piece = event.results[i][0].transcript;
+        if (event.results[i].isFinal) finalText += piece; else interim += piece;
+      }
+      setChatInput((finalText + interim).trim());
+    };
+    rec.onerror = (event) => {
+      const msg = event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? "Microphone access is blocked. Allow it in your browser settings to use voice."
+        : event.error === "no-speech" ? "I didn't catch anything. Tap the mic and try again."
+        : event.error === "aborted" ? null : "Voice input isn't working right now. You can type instead.";
+      if (msg) setChatLog(prev => [...prev, { sender: "ai", text: msg }]);
+    };
+    rec.onend = () => {
+      setListening(false);
+      if (finalText.trim()) sendChatMessage(finalText);
+    };
+    recognitionRef.current = rec;
+    try { rec.start(); setListening(true); } catch { setListening(false); }
+  };
+
+  useEffect(() => () => recognitionRef.current?.abort?.(), []);
 
   // Period View Switcher & Dynamic KPI Calculations
   const getFilteredExpensesByView = () => {
@@ -1473,6 +1529,29 @@ function AppMain() {
             {chatLog.map((chat, idx) => (
               <div key={idx} className={`chat-bubble ${chat.sender}`}>
                 {chat.text}
+                {chat.draft && (
+                  <div className="draft-card" data-status={chat.draft.status}>
+                    <div className="draft-row"><span>Amount</span><strong>₹{chat.draft.amount}</strong></div>
+                    <div className="draft-row"><span>Title</span><strong>{chat.draft.title}</strong></div>
+                    <div className="draft-row"><span>Date</span><strong>{chat.draft.date}</strong></div>
+                    <div className="draft-row">
+                      <label htmlFor={`draft-cat-${idx}`}>Category</label>
+                      <select id={`draft-cat-${idx}`} className="nb-select" value={chat.draft.category}
+                        disabled={chat.draft.status !== "pending"}
+                        onChange={e => updateDraft(idx, { category: e.target.value })}>
+                        {categoryNames.map(n => <option key={n} value={n}>{n}</option>)}
+                      </select>
+                    </div>
+                    {chat.draft.status === "saved" ? <div className="draft-done">Logged</div>
+                      : chat.draft.status === "dismissed" ? <div className="draft-done">Cancelled</div>
+                      : (
+                        <div className="draft-actions">
+                          <button type="button" className="nb-btn" disabled={chat.draft.status === "saving"} onClick={() => confirmDraft(idx)}>Log it</button>
+                          <button type="button" className="link-btn" onClick={() => updateDraft(idx, { status: "dismissed" })}>Cancel</button>
+                        </div>
+                      )}
+                  </div>
+                )}
               </div>
             ))}
             {chatLoading && <div className="chat-bubble ai" style={{ opacity: 0.6 }}>Pocky is thinking...</div>}
@@ -1480,11 +1559,19 @@ function AppMain() {
           <form onSubmit={handleSendChat} className="chat-input-bar">
             <input
               type="text"
-              placeholder="Ask Pocky anything about your budget..."
+              placeholder={listening ? "Listening..." : "Ask, or say \"I spent 250 on lunch\""}
+              aria-label="Message Pocky"
+              maxLength={500}
               value={chatInput}
               onChange={e => setChatInput(e.target.value)}
               disabled={chatLoading}
             />
+            {SpeechRecognitionApi && (
+              <button type="button" className={`mic-btn ${listening ? "on" : ""}`} onClick={toggleMic}
+                aria-label={listening ? "Stop listening" : "Speak an expense"} aria-pressed={listening} disabled={chatLoading}>
+                {listening ? <Stop size={18} weight="fill" /> : <Microphone size={18} weight="bold" />}
+              </button>
+            )}
             <button type="submit" disabled={chatLoading}>Ask</button>
           </form>
         </div>
