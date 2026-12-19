@@ -1,3 +1,5 @@
+from datetime import date
+
 from flask import Blueprint, g, jsonify, request
 
 from .. import db, serialize, validation as v
@@ -8,6 +10,7 @@ from .categories import require_category
 bp = Blueprint("expenses", __name__, url_prefix="/api/expenses")
 
 COLUMNS = "id, title, amount, category, date"
+MAX_LIST_ROWS = 1000
 
 
 @bp.get("")
@@ -17,9 +20,15 @@ def list_expenses():
     sql = f"SELECT {COLUMNS} FROM expenses WHERE student_id = %s"
     params = [g.user["student_id"]]
     if month:
-        sql += " AND to_char(date, 'YYYY-MM') = %s"
-        params.append(month)
-    sql += " ORDER BY date DESC, id DESC"
+        # A date range (not to_char) so Postgres can use the (student_id, date) index.
+        year, mon = (int(part) for part in month.split("-"))
+        start = date(year, mon, 1)
+        end = date(year + (mon == 12), mon % 12 + 1, 1)
+        sql += " AND date >= %s AND date < %s"
+        params += [start, end]
+    # Hard cap so an "all time" request can never return an unbounded payload.
+    sql += " ORDER BY date DESC, id DESC LIMIT %s"
+    params.append(MAX_LIST_ROWS)
     with db.transaction() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()

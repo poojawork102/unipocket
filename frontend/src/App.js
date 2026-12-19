@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Wallet, PlusCircle, ArrowUpRight,
   PiggyBank, Target, Lightbulb, Moon, Sun, SignOut,
@@ -35,7 +35,7 @@ function validateAuthForm(form, mode) {
   return errors;
 }
 
-export default function App() {
+function AppMain() {
   const [theme, setTheme] = useState("dark");
   const [user, setUser] = useState(() => loadSession()?.user || null);
   const [authMode, setAuthMode] = useState("login"); // login or signup
@@ -45,6 +45,22 @@ export default function App() {
   const [setupReopened, setSetupReopened] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [authLoading, setAuthLoading] = useState(false);
+  // Disables a form's submit button while its request is in flight (no double submits).
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const TAB_TITLES = { dashboard: "Dashboard", transactions: "Transactions", budgets: "Budgets & Savings", analytics: "Analytics", profile: "Profile" };
+  useEffect(() => {
+    if (!user) document.title = authMode === "login" ? "Log in | UniPocket" : "Create your account | UniPocket";
+    else if (!user.setup_completed || setupReopened) document.title = "Setup | UniPocket";
+    else document.title = `${TAB_TITLES[activeTab] || "UniPocket"} | UniPocket`;
+  }, [user, authMode, activeTab, setupReopened]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const withBusy = (fn) => async (...args) => {
+    if (busyRef.current) { args[0]?.preventDefault?.(); return; }
+    busyRef.current = true;
+    setBusy(true);
+    try { await fn(...args); } finally { busyRef.current = false; setBusy(false); }
+  };
   const [registeredEmail, setRegisteredEmail] = useState(null);
 
   // Month Selection State (Format: YYYY-MM)
@@ -795,9 +811,10 @@ export default function App() {
       <header className="nb-card header-card">
         <div className="header-top">
           <div className="brand-title">
-            <div style={{ background: "var(--primary)", padding: "8px", borderRadius: "10px", display: "flex", border: "2px solid var(--border)" }}>
+            <button type="button" className="logo-btn" aria-label="UniPocket home" onClick={() => setActiveTab("dashboard")}
+              style={{ background: "var(--primary)", padding: "8px", borderRadius: "10px", display: "flex", border: "2px solid var(--border)", cursor: "pointer" }}>
               <Wallet size={26} weight="fill" style={{ color: "#000000" }} />
-            </div>
+            </button>
             <div>
               <h1 style={{ fontSize: "24px", margin: 0 }}>UniPocket</h1>
               <span style={{ fontSize: "11px", fontWeight: "700", opacity: 0.8, letterSpacing: "0.05em" }}>WELCOME, {user.name.toUpperCase()}</span>
@@ -1005,7 +1022,7 @@ export default function App() {
               <PlusCircle size={22} weight="bold" style={{ color: "var(--primary)" }} /> RECORD NEW TRANSACTION
             </h3>
 
-            <form onSubmit={handleAddExpense} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+            <form onSubmit={withBusy(handleAddExpense)} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div>
                 <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Transaction Title</label>
                 <input
@@ -1066,7 +1083,7 @@ export default function App() {
                 />
               </div>
 
-              <button type="submit" className="nb-btn" style={{ marginTop: "6px" }}>
+              <button type="submit" className="nb-btn" style={{ marginTop: "6px" }} disabled={busy}>
                 <Receipt size={18} weight="bold" /> Log Expense Record
               </button>
             </form>
@@ -1088,7 +1105,7 @@ export default function App() {
                 </div>
               ) : (
                 filteredExpenses.map(item => editingExpense?.id === item.id ? (
-                  <form key={item.id} onSubmit={handleSaveExpenseEdit} className="ledger-row editing">
+                  <form key={item.id} onSubmit={withBusy(handleSaveExpenseEdit)} className="ledger-row editing">
                     <input className="nb-input" aria-label="Title" required maxLength={100} value={editingExpense.title}
                       onChange={e => setEditingExpense({ ...editingExpense, title: e.target.value })} />
                     <div style={{ display: "flex", gap: "6px" }}>
@@ -1103,7 +1120,7 @@ export default function App() {
                     </div>
                     <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
                       <button type="button" className="nb-btn secondary-btn small" onClick={() => setEditingExpense(null)}>Cancel</button>
-                      <button type="submit" className="nb-btn small">Save</button>
+                      <button type="submit" className="nb-btn small" disabled={busy}>Save</button>
                     </div>
                   </form>
                 ) : (
@@ -1140,7 +1157,7 @@ export default function App() {
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0" }}>SET CATEGORIZED BUDGET CAPS 🎯</h3>
 
-            <form onSubmit={handleSetBudget} style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+            <form onSubmit={withBusy(handleSetBudget)} style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
               <div style={{ display: "flex", gap: "8px" }}>
                 <button
                   type="button"
@@ -1190,7 +1207,7 @@ export default function App() {
                 )}
                 <input type="number" min="1" step="0.01" placeholder="Monthly cap (₹)" className="nb-input" style={{ flex: 1 }} required value={budgetForm.limit} onChange={e => setBudgetForm({...budgetForm, limit: e.target.value})} />
               </div>
-              <button type="submit" className="nb-btn">Apply Budget Cap</button>
+              <button type="submit" className="nb-btn" disabled={busy}>Apply Budget Cap</button>
             </form>
 
             <h4 style={{ fontSize: "14px", borderBottom: "2px dashed var(--border)", paddingBottom: "8px", marginBottom: "12px" }}>BUDGETS FOR {selectedMonth}</h4>
@@ -1235,7 +1252,7 @@ export default function App() {
               <PiggyBank size={24} weight="bold" style={{ color: "var(--accent)" }} /> SAVINGS GOAL JARS 🍯
             </h3>
 
-            <form onSubmit={handleAddSavingsGoal} style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
+            <form onSubmit={withBusy(handleAddSavingsGoal)} style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
               <input
                 type="text"
                 placeholder="Goal (e.g. Laptop, Trip)"
@@ -1254,7 +1271,7 @@ export default function App() {
                 value={savingsForm.target_amount}
                 onChange={e => setSavingsForm({...savingsForm, target_amount: e.target.value})}
               />
-              <button type="submit" className="nb-btn">Create</button>
+              <button type="submit" className="nb-btn" disabled={busy}>Create</button>
             </form>
 
             {savings.length === 0 ? (
@@ -1394,7 +1411,7 @@ export default function App() {
       {activeTab === "profile" && (
         <div className="nb-card" style={{ maxWidth: "600px", margin: "0 auto", width: "100%" }}>
           <h3 style={{ borderBottom: "2px solid var(--border)", paddingBottom: "12px", marginBottom: "18px" }}>USER PROFILE SETTINGS 👤</h3>
-          <form onSubmit={handleUpdateProfileSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <form onSubmit={withBusy(handleUpdateProfileSubmit)} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             <div>
               <label htmlFor="profile-student-id" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Student ID</label>
               <input id="profile-student-id" type="text" className="nb-input" value={user.student_id} disabled />
@@ -1411,18 +1428,18 @@ export default function App() {
               <label htmlFor="profile-phone" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Contact number</label>
               <input id="profile-phone" type="tel" className="nb-input" value={profileForm.contact_number} onChange={e => setProfileForm({...profileForm, contact_number: e.target.value})} />
             </div>
-            <button type="submit" className="nb-btn" style={{ marginTop: "6px" }}>Save profile</button>
+            <button type="submit" className="nb-btn" style={{ marginTop: "6px" }} disabled={busy}>Save profile</button>
           </form>
 
           <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>CHANGE PASSWORD</h4>
-          <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <form onSubmit={withBusy(handleChangePassword)} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <input type="password" className="nb-input" aria-label="Current password" placeholder="Current password" autoComplete="current-password" required
               value={passwordForm.current_password} onChange={e => setPasswordForm({ ...passwordForm, current_password: e.target.value })} />
             <input type="password" className="nb-input" aria-label="New password" placeholder="New password (8+ characters, a letter and a number)" autoComplete="new-password" required minLength={8}
               value={passwordForm.new_password} onChange={e => setPasswordForm({ ...passwordForm, new_password: e.target.value })} />
             <input type="password" className="nb-input" aria-label="Confirm new password" placeholder="Confirm new password" autoComplete="new-password" required
               value={passwordForm.confirm} onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })} />
-            <button type="submit" className="nb-btn">Change password</button>
+            <button type="submit" className="nb-btn" disabled={busy}>Change password</button>
           </form>
 
           <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>SETUP</h4>
@@ -1473,9 +1490,9 @@ export default function App() {
 
       {/* FOOTER */}
       <footer style={{ textAlign: "center", padding: "24px 0 8px", fontSize: "12px", opacity: 0.5, borderTop: "2px dashed var(--border)", marginTop: "8px" }}>
-        <span style={{ cursor: "pointer", textDecoration: "underline" }} onClick={() => setLegalModal("privacy")}>Privacy Policy</span>
+        <button type="button" className="link-btn" onClick={() => setLegalModal("privacy")}>Privacy Policy</button>
         {" | "}
-        <span style={{ cursor: "pointer", textDecoration: "underline" }} onClick={() => setLegalModal("terms")}>Terms of Service</span>
+        <button type="button" className="link-btn" onClick={() => setLegalModal("terms")}>Terms of Service</button>
         {" | "}
         <span>UniPocket &copy; {new Date().getFullYear()}</span>
       </footer>
@@ -1572,4 +1589,23 @@ function Toasts({ toasts, onUndo }) {
       ))}
     </div>
   );
+}
+
+
+function NotFound() {
+  useEffect(() => { document.title = "Page not found | UniPocket"; }, []);
+  return (
+    <div className="app-container" style={{ minHeight: "100vh", justifyContent: "center", alignItems: "center", textAlign: "center" }}>
+      <div className="nb-card" style={{ maxWidth: "420px", padding: "32px" }}>
+        <h1 style={{ fontSize: "56px", margin: "0 0 8px" }}>404</h1>
+        <p style={{ margin: "0 0 20px" }}>That page doesn't exist. Head back to UniPocket and carry on.</p>
+        <a className="nb-btn" href="/" style={{ display: "inline-flex", textDecoration: "none" }}>Back to UniPocket</a>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  return path === "/" || path === "/index.html" ? <AppMain /> : <NotFound />;
 }
