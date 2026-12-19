@@ -383,7 +383,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .calendar-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border-top: 2px solid var(--border);
   border-left: 2px solid var(--border);
   border-radius: 8px;
@@ -393,7 +393,7 @@ h1, h2, h3, h4, h5, h6 {
 .calendar-weekday-bar {
   grid-column: span 7;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   text-align: center;
   font-weight: 700;
   font-family: 'Space Grotesk', sans-serif;
@@ -746,18 +746,19 @@ h1, h2, h3, h4, h5, h6 {
     padding: 16px;
   }
 
-  .calendar-grid-wrapper {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .calendar-grid {
-    min-width: 580px;
-  }
-
+  /* Seven equal columns that fit the screen: no sideways scrolling for the calendar. */
   .calendar-day-cell {
-    min-height: 48px;
-    padding: 4px;
+    min-height: 44px;
+    padding: 3px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .calendar-day-spent {
+    font-size: 9px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .chat-floating-btn {
@@ -1132,3 +1133,8 @@ button.setup-step-bubble:disabled { cursor: wait; }
 /* ---- Toast types ---- */
 .toast-item.success { border-left: 6px solid var(--primary); }
 .toast-item.error { border-left: 6px solid var(--destructive); }
+
+
+.logo-btn { font: inherit; }
+.logo-btn:focus-visible, .link-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+footer .link-btn { font-size: 12px; }
