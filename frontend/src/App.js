@@ -1,30 +1,51 @@
-import React, { useState, useEffect } from "react";
-import axios from "axios";
-import { 
-  Wallet, PlusCircle, ArrowUpRight, 
-  PiggyBank, Target, Lightbulb, Moon, Sun, SignOut, 
-  UserPlus, SignIn, ChatCircleText, CalendarBlank, User, X, Plus,
-  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  Wallet, PlusCircle, ArrowUpRight,
+  PiggyBank, Target, Lightbulb, Moon, Sun, SignOut,
+  UserPlus, SignIn, ChatCircleText, CalendarBlank, User, X,
+  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle
 } from "@phosphor-icons/react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from "recharts";
+import api, {
+  loadSession, saveSession, setSessionExpiredHandler, errorMessage, errorField,
+  localDateString, EMAIL_DOMAIN, EMAIL_PATTERN, STUDENT_ID_PATTERN
+} from "./api";
+import SetupWizard from "./SetupWizard";
+import CategoryManager from "./CategoryManager";
 import "./App.css";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "";
+const EMPTY_AUTH_FORM = { student_id: "", name: "", email: "", password: "", confirm_password: "", contact_number: "" };
+
+function validateAuthForm(form, mode) {
+  const errors = {};
+  const email = form.email.trim().toLowerCase();
+  if (!email) errors.email = "Email is required";
+  else if (mode === "signup" && !EMAIL_PATTERN.test(email)) errors.email = `Use the format yourname@${EMAIL_DOMAIN}`;
+  if (!form.password) errors.password = "Password is required";
+  if (mode === "signup") {
+    if (form.name.trim().length < 2) errors.name = "Enter your full name";
+    if (!STUDENT_ID_PATTERN.test(form.student_id.trim())) errors.student_id = "3-20 letters, digits or hyphens";
+    if (form.password && (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/\d/.test(form.password))) {
+      errors.password = "At least 8 characters, with a letter and a number";
+    }
+    if (form.confirm_password !== form.password) errors.confirm_password = "Passwords don't match";
+    const phone = form.contact_number.replace(/[\s-]/g, "");
+    if (phone && !/^\+?\d{10,15}$/.test(phone)) errors.contact_number = "10-15 digits, optionally starting with +";
+  }
+  return errors;
+}
 
 export default function App() {
-  // Global State & State Persistence (unipocket_user)
   const [theme, setTheme] = useState("dark");
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem("unipocket_user") || localStorage.getItem("up_user");
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [user, setUser] = useState(() => loadSession()?.user || null);
   const [authMode, setAuthMode] = useState("login"); // login or signup
   const [activeTab, setActiveTab] = useState("dashboard"); // dashboard, transactions, budgets, analytics, profile
 
-  // Onboarding Wizard Stepper State
-  const [isSetupComplete, setIsSetupComplete] = useState(true);
-  const [setupStep, setSetupStep] = useState(1); // 1: Categories, 2: Budgets, 3: Completed
-  const [newCategoryInput, setNewCategoryInput] = useState("");
+  // Setup wizard: shown until the user finishes it once, or when re-opened from Profile.
+  const [setupReopened, setSetupReopened] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [authLoading, setAuthLoading] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState(null);
 
   // Month Selection State (Format: YYYY-MM)
   const [selectedMonth, setSelectedMonth] = useState(() => {
@@ -33,9 +54,11 @@ export default function App() {
   });
 
   // Forms States
-  const [authForm, setAuthForm] = useState({ student_id: "", name: "", email: "", password: "", contact_number: "" });
-  const [profileForm, setProfileForm] = useState({ name: "", email: "", contact_number: "", password: "" });
-  const [expenseForm, setExpenseForm] = useState({ title: "", amount: "", category: "Food", date: new Date().toISOString().split('T')[0] });
+  const [authForm, setAuthForm] = useState(EMPTY_AUTH_FORM);
+  const [profileForm, setProfileForm] = useState({ name: "", email: "", contact_number: "" });
+  const [passwordForm, setPasswordForm] = useState({ current_password: "", new_password: "", confirm: "" });
+  const [expenseForm, setExpenseForm] = useState({ title: "", amount: "", category: "Food", date: localDateString() });
+  const [editingExpense, setEditingExpense] = useState(null);
   const [budgetForm, setBudgetForm] = useState({ category: "Food", limit: "" });
   const [savingsForm, setSavingsForm] = useState({ goal_name: "", target_amount: "" });
   const [depositAmounts, setDepositAmounts] = useState({});
@@ -48,7 +71,8 @@ export default function App() {
   const [expenses, setExpenses] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [savings, setSavings] = useState([]);
-  const [categories, setCategories] = useState(["Food", "Travel", "Books", "Entertainment", "Other"]);
+  const [categories, setCategories] = useState([]);
+  const categoryNames = categories.map(c => c.name);
   const [aiTip, setAiTip] = useState("Welcome to UniPocket! Log your first expense to begin gathering intelligent insights.");
   const [aiTipLoading, setAiTipLoading] = useState(false);
   const [isBreachedState, setIsBreachedState] = useState(false);
@@ -67,12 +91,6 @@ export default function App() {
   // Legal Modal State (privacy | terms | null)
   const [legalModal, setLegalModal] = useState(null);
 
-  // Forgot Password Flow State
-  const [forgotStep, setForgotStep] = useState(null); // null | "email" | "otp" | "reset" | "done"
-  const [forgotForm, setForgotForm] = useState({ email: "", otp: "", newPassword: "", confirmPassword: "" });
-  const [forgotLoading, setForgotLoading] = useState(false);
-  const [forgotMsg, setForgotMsg] = useState("");
-
   // Preset 1-Tap Quick Expenses Data
   const QUICK_PRESETS = [
     { title: "Chai", amount: 30, category: "Food", icon: "☕" },
@@ -82,56 +100,48 @@ export default function App() {
     { title: "Zomato", amount: 150, category: "Food", icon: "🍕" },
   ];
 
-  // Interactive Toast Manager with Auto-Dismiss & Undo
-  const showToast = (message, expenseId = null) => {
+  // Toasts: { type: "success" | "error" | "info", undoExpenseId? }
+  const showToast = useCallback((message, { type = "info", undoExpenseId = null } = {}) => {
     const toastId = Date.now() + Math.random();
-    setToasts(prev => [...prev, { id: toastId, message, expenseId }]);
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== toastId));
-    }, 6000);
-  };
+    setToasts(prev => [...prev, { id: toastId, message, type, undoExpenseId }].slice(-3));
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== toastId)), 6000);
+  }, []);
+  const notify = useCallback(message => showToast(message, { type: "success" }), [showToast]);
+  const notifyError = useCallback((err, fallback) => showToast(errorMessage(err, fallback), { type: "error" }), [showToast]);
 
   const handleUndoExpense = async (toastId, expenseId) => {
-    if (!expenseId || !user?.student_id) return;
     try {
-      await axios.delete(`${BACKEND_URL}/api/expense/${expenseId}?student_id=${user.student_id}`);
+      await api.delete(`/expenses/${expenseId}`);
       setToasts(prev => prev.filter(t => t.id !== toastId));
-      showToast("↩️ Expense entry reverted successfully!");
-      await fetchExpenses(user.student_id);
-      await fetchDashboardData(user.student_id);
+      notify("Expense removed");
+      await refreshData();
     } catch (err) {
-      console.error("Failed to undo expense:", err);
-      alert("Could not revert transaction.");
+      notifyError(err, "Could not undo that expense.");
     }
   };
 
-  // 1-Tap Instant Quick Expense Handler
+  const createExpense = async (payload) => {
+    const res = await api.post("/expenses", payload);
+    showToast(`Logged ₹${Number(res.data.amount).toLocaleString("en-IN")} for ${res.data.title}`,
+      { type: "success", undoExpenseId: res.data.id });
+    await refreshData();
+  };
+
   const handleQuickExpense = async (preset) => {
-    if (!user?.student_id) return;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const category = categoryNames.includes(preset.category) ? preset.category : "Other";
     try {
-      const res = await axios.post(`${BACKEND_URL}/api/expense`, {
-        student_id: user.student_id,
-        title: preset.title,
-        amount: preset.amount,
-        category: preset.category,
-        date: todayStr
-      });
-      const createdId = res.data?.id;
-      showToast(`Logged +₹${preset.amount} for ${preset.title}!`, createdId);
-      await fetchExpenses(user.student_id);
-      await fetchDashboardData(user.student_id);
+      await createExpense({ title: preset.title, amount: preset.amount, category, date: localDateString() });
     } catch (err) {
-      alert("Failed to log quick expense.");
+      notifyError(err, "Couldn't log that expense.");
     }
   };
 
-  // Smart Category Auto-Detection based on keyword matching
+  // Suggest a category from the title as the user types.
   const autoDetectCategory = (titleText) => {
     const lower = titleText.toLowerCase();
     if (/chai|tea|coffee|canteen|zomato|swiggy|lunch|dinner|breakfast|food|maggi|maggie|snack|pizza|burger/.test(lower)) return "Food";
     if (/uber|ola|auto|cab|bus|metro|train|travel|petrol|bike|rickshaw/.test(lower)) return "Travel";
-    if (/book|notes|stationary|xerox|print|copy|pen|pen drive|exam/.test(lower)) return "Books";
+    if (/book|notes|stationary|stationery|xerox|print|copy|pen|pen drive|exam/.test(lower)) return "Books";
     if (/movie|cinema|netflix|spotify|game|party|club|event|recharge/.test(lower)) return "Entertainment";
     return null;
   };
@@ -142,36 +152,35 @@ export default function App() {
     setExpenseForm(prev => ({
       ...prev,
       title: newTitle,
-      category: matchedCategory && categories.includes(matchedCategory) ? matchedCategory : prev.category
+      category: matchedCategory && categoryNames.includes(matchedCategory) ? matchedCategory : prev.category
     }));
   };
 
-  // Floating AI Coach Drawer State
   const [chatOpen, setChatOpen] = useState(false);
   const [chatLog, setChatLog] = useState([
-    { sender: "ai", text: "Hey! I'm Pocky, your AI Money Coach. Ask me anything, or log some transactions to start analyzing!" }
+    { sender: "ai", text: "Hey! I'm Pocky, your money coach. Ask me things like \"Can I spend ₹500 on Food?\"" }
   ]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
 
-  // Toggle Dark/Light Mode Themes
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  // Synchronize profile form when user logs in
   useEffect(() => {
     if (user) {
-      setProfileForm({
-        name: user.name || "",
-        email: user.email || "",
-        contact_number: user.contact_number || "",
-        password: ""
-      });
+      setProfileForm({ name: user.name || "", email: user.email || "", contact_number: user.contact_number || "" });
     }
   }, [user]);
 
-  // Confetti Particle burst on savings goal completed
+  // Keep the expense/budget forms pointing at a category that still exists.
+  useEffect(() => {
+    if (categoryNames.length === 0) return;
+    setExpenseForm(prev => categoryNames.includes(prev.category) ? prev : { ...prev, category: categoryNames[0] });
+    setBudgetForm(prev => categoryNames.includes(prev.category) ? prev : { ...prev, category: categoryNames[0] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoryNames.join("|")]);
+
   const triggerConfetti = () => {
     const container = document.body;
     for (let i = 0; i < 60; i++) {
@@ -187,415 +196,310 @@ export default function App() {
       el.style.transform = `rotate(${Math.random() * 360}deg)`;
       el.style.transition = "transform 2s linear, top 2s linear, opacity 2s ease-out";
       container.appendChild(el);
-
       void el.offsetWidth;
-
       el.style.top = "105vh";
       el.style.transform = `rotate(${Math.random() * 720}deg) translate(${Math.random() * 100 - 50}px)`;
       el.style.opacity = "0";
-
       setTimeout(() => el.remove(), 2000);
     }
   };
 
-  // Dedicated Expenses Fetcher Function
-  const fetchExpenses = async (studentId) => {
-    if (!studentId) return [];
-    try {
-      const res = await fetch(`${BACKEND_URL}/api/expenses?student_id=${studentId}`);
-      if (res.ok) {
-        const data = await res.json();
-        setExpenses(data);
-        return data;
-      }
-    } catch (err) {
-      console.error("Failed to fetch expenses:", err);
-    }
-    return [];
+  // ---- Session ----
+
+  const handleLogout = useCallback((message) => {
+    saveSession(null);
+    setUser(null);
+    setExpenses([]);
+    setBudgets([]);
+    setSavings([]);
+    setCategories([]);
+    setAlertMsg("");
+    setSetupReopened(false);
+    setActiveTab("dashboard");
+    setChatOpen(false);
+    setChatLog([{ sender: "ai", text: "Hey! I'm Pocky, your money coach. Ask me things like \"Can I spend ₹500 on Food?\"" }]);
+    if (typeof message === "string") setErrorMsg(message);
+  }, []);
+
+  useEffect(() => {
+    setSessionExpiredHandler(handleLogout);
+  }, [handleLogout]);
+
+  const updateUser = (nextUser, token) => {
+    const session = loadSession();
+    saveSession({ token: token || session?.token, user: nextUser });
+    setUser(nextUser);
   };
 
-  // Fetch Dashboard and User Data
-  const fetchDashboardData = async (studentId) => {
+  // ---- Data loading ----
+
+  const refreshData = useCallback(async () => {
     try {
-      const [expData, budRes, savRes, catRes, aiRes] = await Promise.all([
-        fetchExpenses(studentId),
-        axios.get(`${BACKEND_URL}/api/budgets?student_id=${studentId}`),
-        axios.get(`${BACKEND_URL}/api/savings?student_id=${studentId}`),
-        axios.get(`${BACKEND_URL}/api/categories?student_id=${studentId}`),
-        axios.get(`${BACKEND_URL}/api/ai/tip?student_id=${studentId}`)
+      const [expRes, budRes, savRes, catRes, tipRes] = await Promise.all([
+        api.get("/expenses"), api.get("/budgets"), api.get("/savings"), api.get("/categories"), api.get("/coach/tip")
       ]);
-      
-      const budData = budRes.data;
-      
-      setBudgets(budData);
+      setExpenses(expRes.data);
+      setBudgets(budRes.data);
       setSavings(savRes.data);
       setCategories(catRes.data);
-
-      // Enforce wizard setup if user has zero budgets configured
-      if (budData.length === 0) {
-        setIsSetupComplete(false);
-      } else {
-        setIsSetupComplete(true);
-      }
-
-      // Check category limit warnings for the selected month
-      const currentExpenses = expData || [];
-      const currentMonthSpent = currentExpenses
-        .filter(item => item.date && item.date.startsWith(selectedMonth))
-        .reduce((acc, curr) => {
-          acc[curr.category] = (acc[curr.category] || 0) + parseFloat(curr.amount);
-          return acc;
-        }, {});
-
-      const breachedCats = [];
-      budData.forEach(b => {
-        const spent = currentMonthSpent[b.category] || 0;
-        if (spent > parseFloat(b.amount_limit)) {
-          breachedCats.push(b.category);
-        }
-      });
-
-      if (breachedCats.length > 0) {
-        setIsBreachedState(true);
-        setAlertMsg(`⚠️ Budget limit breached for: ${breachedCats.join(", ")}!`);
-        setAiTip(`🚨 ACTION REQUIRED: You have breached your budget cap for ${breachedCats.join(", ")}! Pause non-essential spending for the rest of the month.`);
-      } else {
-        setIsBreachedState(false);
-        setAlertMsg("");
-        setAiTip(aiRes.data.tip);
-      }
-
+      setAiTip(tipRes.data.tip);
     } catch (err) {
-      console.error("Error loading dashboard data:", err);
+      if (err.response?.status !== 401) notifyError(err, "Couldn't load your data.");
     }
-  };
+  }, [notifyError]);
+
+  const refreshCategories = useCallback(async () => {
+    const [catRes, budRes] = await Promise.all([api.get("/categories"), api.get("/budgets")]);
+    setCategories(catRes.data);
+    setBudgets(budRes.data);
+  }, []);
+
+  // On login or page load: confirm the session is still valid and refresh the profile.
+  const studentId = user?.student_id;
+  useEffect(() => {
+    if (!studentId) return;
+    api.get("/me").then(res => updateUser(res.data)).catch(() => {});
+    refreshData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId]);
+
+  // Budget breach warning for the selected month.
+  useEffect(() => {
+    const monthSpent = expenses
+      .filter(item => item.date.startsWith(selectedMonth))
+      .reduce((acc, item) => ({ ...acc, [item.category]: (acc[item.category] || 0) + item.amount }), {});
+    const breached = budgets.filter(b => (monthSpent[b.category] || 0) > b.amount_limit).map(b => b.category);
+    setIsBreachedState(breached.length > 0);
+    setAlertMsg(breached.length > 0 ? `⚠️ Over budget in: ${breached.join(", ")}` : "");
+  }, [expenses, budgets, selectedMonth]);
 
   const fetchAiTip = async () => {
-    if (!user?.student_id) return;
     setAiTipLoading(true);
     try {
-      if (isBreachedState) {
-        // If breached, maintain actionable alert
-        setAiTip(prev => prev);
-      } else {
-        const res = await axios.get(`${BACKEND_URL}/api/ai/tip?student_id=${user.student_id}`);
-        setAiTip(res.data.tip);
-      }
+      const res = await api.get("/coach/tip");
+      setAiTip(res.data.tip);
     } catch (err) {
-      console.error("Failed to fetch AI tip:", err);
+      notifyError(err, "Couldn't refresh the tip.");
     } finally {
       setAiTipLoading(false);
     }
   };
 
-  useEffect(() => {
-    if (user?.student_id) {
-      fetchDashboardData(user.student_id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, selectedMonth]);
+  // ---- Login / registration ----
 
-  // Forgot Password Handlers
-  const handleForgotSendOTP = async (e) => {
-    e.preventDefault();
-    if (!forgotForm.email) { setForgotMsg("Please enter your email"); return; }
-    setForgotLoading(true);
-    setForgotMsg("");
-    try {
-      const res = await axios.post(`${BACKEND_URL}/api/forgot-password`, { email: forgotForm.email });
-      setForgotMsg(res.data.message);
-      setForgotStep("otp");
-    } catch (err) {
-      setForgotMsg(err.response?.data?.error || "Failed to send verification code");
-    } finally {
-      setForgotLoading(false);
-    }
+  const switchAuthMode = (mode) => {
+    setAuthMode(mode);
+    setFieldErrors({});
+    setErrorMsg("");
+    setAuthForm(prev => ({ ...EMPTY_AUTH_FORM, email: prev.email }));
   };
 
-  const handleForgotVerifyOTP = async (e) => {
-    e.preventDefault();
-    if (!forgotForm.otp || forgotForm.otp.length !== 6) { setForgotMsg("Enter the 6-digit code"); return; }
-    setForgotLoading(true);
-    setForgotMsg("");
-    try {
-      await axios.post(`${BACKEND_URL}/api/verify-otp`, { email: forgotForm.email, otp: forgotForm.otp });
-      setForgotStep("reset");
-      setForgotMsg("");
-    } catch (err) {
-      setForgotMsg(err.response?.data?.error || "Verification failed");
-    } finally {
-      setForgotLoading(false);
-    }
+  const updateAuthField = (field, value) => {
+    setAuthForm(prev => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) setFieldErrors(prev => ({ ...prev, [field]: undefined }));
   };
 
-  const handleForgotResetPassword = async (e) => {
-    e.preventDefault();
-    if (forgotForm.newPassword.length < 6) { setForgotMsg("Password must be at least 6 characters"); return; }
-    if (forgotForm.newPassword !== forgotForm.confirmPassword) { setForgotMsg("Passwords do not match"); return; }
-    setForgotLoading(true);
-    setForgotMsg("");
-    try {
-      const res = await axios.post(`${BACKEND_URL}/api/reset-password`, { email: forgotForm.email, new_password: forgotForm.newPassword });
-      setForgotMsg(res.data.message);
-      setForgotStep("done");
-    } catch (err) {
-      setForgotMsg(err.response?.data?.error || "Password reset failed");
-    } finally {
-      setForgotLoading(false);
-    }
-  };
-
-  const resetForgotFlow = () => {
-    setForgotStep(null);
-    setForgotForm({ email: "", otp: "", newPassword: "", confirmPassword: "" });
-    setForgotMsg("");
-    setForgotLoading(false);
-  };
-
-  // Auth Operations
   const handleLogin = async (e) => {
     e.preventDefault();
-    
-    // Basic validation
-    if (!authForm.email || !authForm.password) {
-      showToast("Please enter both email and password.", "error");
-      return;
-    }
-
+    const errors = validateAuthForm(authForm, "login");
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
+    setAuthLoading(true);
+    setErrorMsg("");
     try {
-      const response = await axios.post(`${BACKEND_URL}/api/login`, {
-        email: authForm.email,
-        password: authForm.password
-      });
-
-      if (response.status === 200 && response.data.user) {
-        const userData = response.data.user;
-
-        // 1. Save to LocalStorage so refresh maintains state
-        localStorage.setItem("unipocket_user", JSON.stringify(userData));
-        localStorage.setItem("up_user", JSON.stringify(userData));
-
-        // 2. Set React State immediately to trigger re-render to Dashboard
-        setUser(userData);
-
-        showToast("Logged in successfully! Welcome to UniPocket.", "success");
-      } else {
-        showToast("Authentication failed. Please try again.", "error");
-      }
-    } catch (error) {
-      console.error("Login Error Details:", error);
-      const msg = error.response?.data?.error || "Invalid email or password";
-      setErrorMsg(msg);
-      showToast(msg, "error");
+      const res = await api.post("/auth/login", { email: authForm.email.trim(), password: authForm.password });
+      saveSession({ token: res.data.token, user: res.data.user });
+      setAuthForm(EMPTY_AUTH_FORM);
+      setUser(res.data.user);
+    } catch (err) {
+      setErrorMsg(errorMessage(err, "Login failed. Please try again."));
+    } finally {
+      setAuthLoading(false);
     }
   };
 
   const handleRegister = async (e) => {
     e.preventDefault();
-    if (!authForm.email || !authForm.password || !authForm.student_id) {
-      showToast("Please fill in all required registration fields.", "error");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authForm.email)) {
-      showToast("Please enter a valid email address.", "error");
-      return;
-    }
-    if (!authForm.email.toLowerCase().endsWith('@mitwpu.edu.in')) {
-      showToast("Only @mitwpu.edu.in email addresses are allowed.", "error");
-      return;
-    }
-    if (authForm.password.length < 6) {
-      showToast("Password must be at least 6 characters.", "error");
-      return;
-    }
-    if (authForm.contact_number && !/^\+?\d{7,15}$/.test(authForm.contact_number.replace(/\s/g, ''))) {
-      showToast("Please enter a valid phone number.", "error");
-      return;
-    }
-
+    const errors = validateAuthForm(authForm, "signup");
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
+    setAuthLoading(true);
+    setErrorMsg("");
     try {
-      const response = await axios.post(`${BACKEND_URL}/api/register`, authForm);
-      if (response.status === 201 || response.status === 200) {
-        setErrorMsg("");
-        showToast("Registration successful! Please log in.", "success");
-        setAuthMode("login");
-      }
-    } catch (error) {
-      console.error("Registration Error Details:", error);
-      const msg = error.response?.data?.error || "Registration failed.";
-      setErrorMsg(msg);
-      showToast(msg, "error");
-    }
-  };
-
-  const handleLogout = () => {
-    localStorage.removeItem("unipocket_user");
-    localStorage.removeItem("up_user");
-    setUser(null);
-    setExpenses([]);
-    setBudgets([]);
-    setSavings([]);
-    setAlertMsg("");
-    setIsSetupComplete(true);
-    setSetupStep(1);
-    setActiveTab("dashboard");
-    setChatLog([
-      { sender: "ai", text: "Hey! I'm Pocky, your AI Money Coach. Ask me anything, or log some transactions to start analyzing!" }
-    ]);
-  };
-
-  // Category Helper
-  const addCategorySilent = async (catName) => {
-    try {
-      await axios.post(`${BACKEND_URL}/api/categories`, {
-        student_id: user.student_id,
-        category_name: catName
-      });
-      const catRes = await axios.get(`${BACKEND_URL}/api/categories?student_id=${user.student_id}`);
-      setCategories(catRes.data);
-      return catName;
+      const { confirm_password, ...payload } = authForm;
+      const res = await api.post("/auth/register", { ...payload, email: payload.email.trim() });
+      setRegisteredEmail(res.data.email);
     } catch (err) {
-      console.error("Failed to add custom category:", err);
-      throw err;
+      const field = errorField(err);
+      if (field) setFieldErrors({ [field]: errorMessage(err) });
+      else setErrorMsg(errorMessage(err, "Registration failed. Please try again."));
+    } finally {
+      setAuthLoading(false);
     }
   };
 
-  // Transaction Payload Alignment Fix: { student_id, title, amount, category, date }
+  const goToLoginAfterRegister = () => {
+    setAuthMode("login");
+    setFieldErrors({});
+    setErrorMsg("");
+    setAuthForm({ ...EMPTY_AUTH_FORM, email: registeredEmail });
+    setRegisteredEmail(null);
+  };
+
+  // ---- Expenses ----
+
   const handleAddExpense = async (e) => {
     e.preventDefault();
-    if (!expenseForm.title || !expenseForm.amount) return;
     try {
-      const res = await axios.post(`${BACKEND_URL}/api/expense`, {
-        student_id: user.student_id,
-        title: expenseForm.title,
-        amount: parseFloat(expenseForm.amount),
-        category: expenseForm.category,
-        date: expenseForm.date
-      });
-      const createdId = res.data?.id;
-      showToast(`Logged ₹${parseFloat(expenseForm.amount).toFixed(0)} for ${expenseForm.title}!`, createdId);
-      setExpenseForm({ title: "", amount: "", category: categories[0] || "Food", date: new Date().toISOString().split('T')[0] });
-      // Trigger instant state refresh across Dashboard, Calendar, Ledger Feed, and Analytics
-      await fetchExpenses(user.student_id);
-      await fetchDashboardData(user.student_id);
+      await createExpense({ ...expenseForm, title: expenseForm.title.trim() });
+      setExpenseForm(prev => ({ title: "", amount: "", category: prev.category, date: localDateString() }));
     } catch (err) {
-      alert("Failed to log expense record. Please verify all input parameters.");
+      notifyError(err, "Couldn't log that expense.");
     }
   };
 
-  // Budget Payload Alignment Fix: { student_id, category, limit }
+  const handleSaveExpenseEdit = async (e) => {
+    e.preventDefault();
+    const { id, title, amount, category, date } = editingExpense;
+    try {
+      await api.patch(`/expenses/${id}`, { title: title.trim(), amount, category, date });
+      setEditingExpense(null);
+      notify("Expense updated");
+      await refreshData();
+    } catch (err) {
+      notifyError(err, "Couldn't update that expense.");
+    }
+  };
+
+  const handleDeleteExpense = async (expense) => {
+    if (!window.confirm(`Delete "${expense.title}" (₹${expense.amount})?`)) return;
+    try {
+      await api.delete(`/expenses/${expense.id}`);
+      notify("Expense deleted");
+      await refreshData();
+    } catch (err) {
+      notifyError(err, "Couldn't delete that expense.");
+    }
+  };
+
+  // ---- Budgets ----
+
   const handleSetBudget = async (e) => {
     e.preventDefault();
-    if (!budgetForm.limit) return;
-    
-    let targetCategory = budgetForm.category;
-
-    if (budgetCategoryMode === "custom") {
-      const trimmedCustom = customCategoryName.trim();
-      if (!trimmedCustom) {
-        alert("Please type a valid custom category name.");
-        return;
-      }
-      try {
-        await addCategorySilent(trimmedCustom);
-        targetCategory = trimmedCustom;
+    let category = budgetForm.category;
+    try {
+      if (budgetCategoryMode === "custom") {
+        const created = await api.post("/categories", { name: customCategoryName.trim() });
+        category = created.data.name;
         setCustomCategoryName("");
         setBudgetCategoryMode("select");
-      } catch (err) {
-        alert("Failed to create custom category.");
-        return;
       }
-    }
-
-    try {
-      await axios.post(`${BACKEND_URL}/api/budgets`, {
-        student_id: user.student_id,
-        category: targetCategory,
-        limit: parseFloat(budgetForm.limit)
-      });
-      setBudgetForm({ category: categories[0] || "Food", limit: "" });
-      await fetchDashboardData(user.student_id);
+      await api.put("/budgets", { category, amount_limit: budgetForm.limit });
+      setBudgetForm(prev => ({ ...prev, category, limit: "" }));
+      notify(`Monthly budget for ${category} saved`);
+      await refreshData();
     } catch (err) {
-      alert("Failed to save budget limit.");
+      notifyError(err, "Couldn't save that budget.");
     }
   };
 
-  // Savings Goal Creation
+  const handleDeleteBudget = async (budget) => {
+    if (!window.confirm(`Remove the ${budget.category} budget?`)) return;
+    try {
+      await api.delete(`/budgets/${budget.id}`);
+      notify(`${budget.category} budget removed`);
+      await refreshData();
+    } catch (err) {
+      notifyError(err, "Couldn't remove that budget.");
+    }
+  };
+
+  // ---- Savings ----
+
   const handleAddSavingsGoal = async (e) => {
     e.preventDefault();
-    if (!savingsForm.goal_name || !savingsForm.target_amount) return;
     try {
-      await axios.post(`${BACKEND_URL}/api/savings`, {
-        student_id: user.student_id,
-        goal_name: savingsForm.goal_name,
-        target_amount: parseFloat(savingsForm.target_amount),
-        current_saved: 0
-      });
+      await api.post("/savings", { goal_name: savingsForm.goal_name.trim(), target_amount: savingsForm.target_amount });
       setSavingsForm({ goal_name: "", target_amount: "" });
-      await fetchDashboardData(user.student_id);
+      notify("Savings goal created");
+      await refreshData();
     } catch (err) {
-      alert("Failed to construct new savings goal.");
+      notifyError(err, "Couldn't create that goal.");
     }
   };
 
-  // Savings Deposit Payload Alignment Fix: { student_id, id, amount }
-  const handleDepositSavings = async (goalId, amountStr, current, target) => {
-    const amount = parseFloat(amountStr);
-    if (isNaN(amount) || amount <= 0) return;
+  const handleSavingsTransfer = async (goal, direction) => {
+    const amount = depositAmounts[goal.id];
+    if (!amount) return;
     try {
-      const res = await axios.post(`${BACKEND_URL}/api/savings/deposit`, {
-        student_id: user.student_id,
-        id: goalId,
-        amount: amount
-      });
-      setDepositAmounts(prev => ({ ...prev, [goalId]: "" }));
-      await fetchDashboardData(user.student_id);
-      if (res.data.current_saved >= target) {
+      const res = await api.post(`/savings/${goal.id}/${direction}`, { amount });
+      setDepositAmounts(prev => ({ ...prev, [goal.id]: "" }));
+      await refreshData();
+      if (direction === "deposit" && res.data.current_saved >= res.data.target_amount) {
         triggerConfetti();
+        notify(`🎉 You reached your ${goal.goal_name} goal!`);
       }
     } catch (err) {
-      alert("Failed to deposit funds into jar.");
+      notifyError(err, "Couldn't update that goal.");
     }
   };
 
-  // Profile Edit Submission
+  const handleDeleteGoal = async (goal) => {
+    if (!window.confirm(`Delete the "${goal.goal_name}" goal?`)) return;
+    try {
+      await api.delete(`/savings/${goal.id}`);
+      notify("Savings goal deleted");
+      await refreshData();
+    } catch (err) {
+      notifyError(err, "Couldn't delete that goal.");
+    }
+  };
+
+  // ---- Profile ----
+
   const handleUpdateProfileSubmit = async (e) => {
     e.preventDefault();
     try {
-      const res = await axios.post(`${BACKEND_URL}/api/user/update`, {
-        student_id: user.student_id,
-        name: profileForm.name,
-        email: profileForm.email,
-        contact_number: profileForm.contact_number,
-        password: profileForm.password || undefined
-      });
-      alert("Profile updated successfully!");
-      localStorage.setItem("unipocket_user", JSON.stringify(res.data.user));
-      setUser(res.data.user);
-      setProfileForm(prev => ({ ...prev, password: "" }));
+      const res = await api.patch("/me", profileForm);
+      updateUser(res.data.user);
+      notify("Profile updated");
     } catch (err) {
-      alert(err.response?.data?.error || "Failed to update profile.");
+      notifyError(err, "Couldn't update your profile.");
     }
   };
 
-  // Pocky AI Money Coach Chat Interface
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (passwordForm.new_password !== passwordForm.confirm) {
+      showToast("New passwords don't match", { type: "error" });
+      return;
+    }
+    try {
+      const res = await api.post("/me/password", {
+        current_password: passwordForm.current_password, new_password: passwordForm.new_password
+      });
+      updateUser(res.data.user, res.data.token);
+      setPasswordForm({ current_password: "", new_password: "", confirm: "" });
+      notify("Password changed. Other devices have been signed out.");
+    } catch (err) {
+      notifyError(err, "Couldn't change your password.");
+    }
+  };
+
+  // ---- Coach chat ----
+
   const handleSendChat = async (e) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-
     const userMsg = chatInput;
     setChatLog(prev => [...prev, { sender: "user", text: userMsg }]);
     setChatInput("");
     setChatLoading(true);
-
     try {
-      const res = await axios.post(`${BACKEND_URL}/api/ai/chat`, {
-        student_id: user.student_id,
-        message: userMsg
-      });
+      const res = await api.post("/coach/chat", { message: userMsg });
       setChatLog(prev => [...prev, { sender: "ai", text: res.data.reply }]);
     } catch (err) {
-      setChatLog(prev => [...prev, { sender: "ai", text: "I ran into a server error. Please retry." }]);
+      setChatLog(prev => [...prev, { sender: "ai", text: errorMessage(err, "I ran into a server error. Please retry.") }]);
     } finally {
       setChatLoading(false);
     }
@@ -619,7 +523,7 @@ export default function App() {
     .reduce((sum, item) => sum + parseFloat(item.amount), 0);
 
   const activePeriodSpent = filteredExpenses.reduce((sum, item) => sum + parseFloat(item.amount), 0);
-  
+
   const totalBudgetCap = budgets.reduce((sum, item) => sum + parseFloat(item.amount_limit), 0);
   const remainingBudget = Math.max(0, totalBudgetCap - monthlyTotalSpent);
 
@@ -673,6 +577,11 @@ export default function App() {
     return acc;
   }, {});
 
+  // Budgets are monthly caps, so meters always use the selected month regardless of the view filter.
+  const monthCategorySpent = expenses
+    .filter(item => item.date.startsWith(selectedMonth))
+    .reduce((acc, curr) => ({ ...acc, [curr.category]: (acc[curr.category] || 0) + curr.amount }), {});
+
   const chartData = Object.keys(categoryDataMap).map(key => ({
     category: key,
     amount: categoryDataMap[key]
@@ -725,53 +634,59 @@ export default function App() {
           <p style={{ fontSize: "14px", lineHeight: "1.5", color: "var(--fg)", marginBottom: "24px" }}>
             Responsive multi-tab platform for intelligent budget tracking, visual savings goals, and real-time AI guidance.
           </p>
-          
-          {errorMsg && <div style={{ background: "var(--destructive)", color: "#fff", padding: "12px", borderRadius: "8px", fontWeight: "bold", fontSize: "13px", marginBottom: "18px" }}>{errorMsg}</div>}
 
-          <form onSubmit={authMode === "login" ? handleLogin : handleRegister} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <h2 style={{ fontSize: "18px", margin: "0 0 14px" }}>{authMode === "login" ? "Log in" : "Create your account"}</h2>
+
+          {errorMsg && <div className="form-error" role="alert">{errorMsg}</div>}
+
+          <form noValidate onSubmit={authMode === "login" ? handleLogin : handleRegister} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             {authMode === "signup" && (
               <>
-                <div>
-                  <label htmlFor="auth-name" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Full Name</label>
-                  <input id="auth-name" name="name" type="text" className="nb-input" autoComplete="name" required value={authForm.name} onChange={e => setAuthForm({...authForm, name: e.target.value})} />
-                </div>
-                <div>
-                  <label htmlFor="auth-student-id" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Student ID</label>
-                  <input id="auth-student-id" name="student_id" type="text" className="nb-input" placeholder="e.g. STU123" autoComplete="username" required value={authForm.student_id} onChange={e => setAuthForm({...authForm, student_id: e.target.value})} />
-                </div>
-                <div>
-                  <label htmlFor="auth-contact-number" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Contact Number</label>
-                  <input id="auth-contact-number" name="contact_number" type="text" className="nb-input" placeholder="e.g. +9199887766" autoComplete="tel" value={authForm.contact_number} onChange={e => setAuthForm({...authForm, contact_number: e.target.value})} />
-                </div>
+                <AuthField id="auth-name" label="Full name" error={fieldErrors.name}>
+                  <input id="auth-name" name="name" type="text" className="nb-input" autoComplete="name" placeholder="e.g. Riya Sharma"
+                    value={authForm.name} onChange={e => updateAuthField("name", e.target.value)} />
+                </AuthField>
+                <AuthField id="auth-student-id" label="Student ID / PRN" error={fieldErrors.student_id}
+                  hint="As printed on your college ID card">
+                  <input id="auth-student-id" name="student_id" type="text" className="nb-input" placeholder="e.g. 1032230001"
+                    value={authForm.student_id} onChange={e => updateAuthField("student_id", e.target.value)} />
+                </AuthField>
+                <AuthField id="auth-contact-number" label="Contact number (optional)" error={fieldErrors.contact_number}>
+                  <input id="auth-contact-number" name="contact_number" type="tel" className="nb-input" autoComplete="tel" placeholder="e.g. +91 98765 43210"
+                    value={authForm.contact_number} onChange={e => updateAuthField("contact_number", e.target.value)} />
+                </AuthField>
               </>
             )}
-            <div>
-              <label htmlFor="auth-email" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>College Email</label>
-              <input id="auth-email" name="email" type="email" className="nb-input" placeholder="name@mitwpu.edu.in" autoComplete="email" required value={authForm.email} onChange={e => setAuthForm({...authForm, email: e.target.value})} />
-            </div>
-            <div>
-              <label htmlFor="auth-password" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Password</label>
-              <input id="auth-password" name="password" type="password" className="nb-input" autoComplete={authMode === "login" ? "current-password" : "new-password"} required value={authForm.password} onChange={e => setAuthForm({...authForm, password: e.target.value})} />
-            </div>
+            <AuthField id="auth-email" label="College email" error={fieldErrors.email}
+              hint={authMode === "signup" ? `Format: yourname@${EMAIL_DOMAIN} (only MIT-WPU college emails are accepted)` : null}>
+              <input id="auth-email" name="email" type="email" className="nb-input" placeholder={`yourname@${EMAIL_DOMAIN}`} autoComplete="email"
+                value={authForm.email} onChange={e => updateAuthField("email", e.target.value)} />
+            </AuthField>
+            <AuthField id="auth-password" label="Password" error={fieldErrors.password}
+              hint={authMode === "signup" ? "At least 8 characters, including a letter and a number" : null}>
+              <input id="auth-password" name="password" type="password" className="nb-input" autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                value={authForm.password} onChange={e => updateAuthField("password", e.target.value)} />
+            </AuthField>
+            {authMode === "signup" && (
+              <AuthField id="auth-confirm-password" label="Confirm password" error={fieldErrors.confirm_password}>
+                <input id="auth-confirm-password" name="confirm_password" type="password" className="nb-input" autoComplete="new-password"
+                  value={authForm.confirm_password} onChange={e => updateAuthField("confirm_password", e.target.value)} />
+              </AuthField>
+            )}
 
-            <button type="submit" className="nb-btn" style={{ padding: "12px", fontSize: "15px", marginTop: "10px" }}>
-              {authMode === "login" ? <><SignIn size={18} weight="bold"/> Enter Platform</> : <><UserPlus size={18} weight="bold"/> Create Profile</>}
+            <button type="submit" className="nb-btn" style={{ padding: "12px", fontSize: "15px", marginTop: "10px" }} disabled={authLoading}>
+              {authLoading ? "Please wait…" : authMode === "login"
+                ? <><SignIn size={18} weight="bold"/> Log in</>
+                : <><UserPlus size={18} weight="bold"/> Create account</>}
             </button>
 
-            {authMode === "login" && (
-              <div style={{ textAlign: "right", marginTop: "8px" }}>
-                <span style={{ cursor: "pointer", fontWeight: "600", fontSize: "12px", color: "var(--accent)" }} onClick={() => { setForgotStep("email"); setForgotMsg(""); }}>
-                  Forgot Password?
-                </span>
-              </div>
-            )}
           </form>
 
           <div style={{ textAlign: "center", marginTop: "24px", paddingTop: "16px", borderTop: "2px dashed var(--border)" }}>
             {authMode === "login" ? (
-              <span style={{ cursor: "pointer", fontWeight: "700", fontSize: "13px", color: "var(--accent)" }} onClick={() => setAuthMode("signup")}>New student? Register your account here →</span>
+              <button type="button" className="link-btn" onClick={() => switchAuthMode("signup")}>New student? Create an account →</button>
             ) : (
-              <span style={{ cursor: "pointer", fontWeight: "700", fontSize: "13px", color: "var(--accent)" }} onClick={() => setAuthMode("login")}>Already registered? Login to account →</span>
+              <button type="button" className="link-btn" onClick={() => switchAuthMode("login")}>Already registered? Log in →</button>
             )}
           </div>
 
@@ -782,111 +697,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Forgot Password Overlay */}
-        {forgotStep && (
-          <div className="legal-overlay" onClick={resetForgotFlow}>
-            <div className="legal-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: "420px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-                <h2 style={{ margin: 0, fontSize: "20px" }}>
-                  {forgotStep === "done" ? "Password Reset" : "Reset Password"}
-                </h2>
-                <button onClick={resetForgotFlow} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "20px", color: "var(--fg)" }}>✕</button>
-              </div>
-
-              {/* Progress Steps */}
-              {forgotStep !== "done" && (
-                <div style={{ display: "flex", gap: "4px", marginBottom: "24px" }}>
-                  {["email", "otp", "reset"].map((step, i) => (
-                    <div key={step} style={{
-                      flex: 1, height: "4px", borderRadius: "2px",
-                      background: ["email", "otp", "reset"].indexOf(forgotStep) >= i ? "var(--primary)" : "var(--border)"
-                    }} />
-                  ))}
-                </div>
-              )}
-
-              {forgotMsg && (
-                <div style={{
-                  padding: "10px 14px", borderRadius: "8px", fontSize: "13px", fontWeight: "600", marginBottom: "16px",
-                  background: forgotStep === "done" || forgotMsg.includes("sent") ? "rgba(204,255,0,0.15)" : "rgba(239,68,68,0.15)",
-                  color: forgotStep === "done" || forgotMsg.includes("sent") ? "var(--primary)" : "var(--destructive)",
-                  border: `1px solid ${forgotStep === "done" || forgotMsg.includes("sent") ? "var(--primary)" : "var(--destructive)"}`
-                }}>{forgotMsg}</div>
-              )}
-
-              {/* Step 1: Enter Email */}
-              {forgotStep === "email" && (
-                <form onSubmit={handleForgotSendOTP} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.5", color: "var(--fg)", opacity: 0.8 }}>
-                    Enter the email address linked to your account. We'll send a 6-digit verification code.
-                  </p>
-                  <div>
-                    <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>College Email</label>
-                    <input type="email" className="nb-input" required placeholder="your.email@college.edu"
-                      value={forgotForm.email} onChange={e => setForgotForm({...forgotForm, email: e.target.value})} />
-                  </div>
-                  <button type="submit" className="nb-btn" style={{ padding: "12px" }} disabled={forgotLoading}>
-                    {forgotLoading ? "Sending..." : "Send Verification Code"}
-                  </button>
-                </form>
-              )}
-
-              {/* Step 2: Enter OTP */}
-              {forgotStep === "otp" && (
-                <form onSubmit={handleForgotVerifyOTP} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.5", color: "var(--fg)", opacity: 0.8 }}>
-                    Check your inbox for a 6-digit code from UniPocket. It expires in 5 minutes.
-                  </p>
-                  <div>
-                    <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Verification Code</label>
-                    <input type="text" className="nb-input" required maxLength={6} placeholder="Enter 6-digit code"
-                      style={{ textAlign: "center", fontSize: "24px", fontWeight: "900", letterSpacing: "8px", fontFamily: "monospace" }}
-                      value={forgotForm.otp} onChange={e => setForgotForm({...forgotForm, otp: e.target.value.replace(/\D/g, '').slice(0, 6)})} />
-                  </div>
-                  <button type="submit" className="nb-btn" style={{ padding: "12px" }} disabled={forgotLoading}>
-                    {forgotLoading ? "Verifying..." : "Verify Code"}
-                  </button>
-                  <button type="button" style={{ background: "none", border: "none", cursor: "pointer", fontSize: "12px", color: "var(--accent)", fontWeight: "600" }}
-                    onClick={() => { setForgotStep("email"); setForgotMsg(""); }}>
-                    Didn't receive? Send again
-                  </button>
-                </form>
-              )}
-
-              {/* Step 3: New Password */}
-              {forgotStep === "reset" && (
-                <form onSubmit={handleForgotResetPassword} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  <p style={{ margin: 0, fontSize: "14px", lineHeight: "1.5", color: "var(--fg)", opacity: 0.8 }}>
-                    Email verified! Create a new password for your account.
-                  </p>
-                  <div>
-                    <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>New Password</label>
-                    <input type="password" className="nb-input" required minLength={6} placeholder="Minimum 6 characters"
-                      value={forgotForm.newPassword} onChange={e => setForgotForm({...forgotForm, newPassword: e.target.value})} />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Confirm Password</label>
-                    <input type="password" className="nb-input" required minLength={6} placeholder="Re-enter password"
-                      value={forgotForm.confirmPassword} onChange={e => setForgotForm({...forgotForm, confirmPassword: e.target.value})} />
-                  </div>
-                  <button type="submit" className="nb-btn" style={{ padding: "12px" }} disabled={forgotLoading}>
-                    {forgotLoading ? "Resetting..." : "Reset Password"}
-                  </button>
-                </form>
-              )}
-
-              {/* Step 4: Done */}
-              {forgotStep === "done" && (
-                <div style={{ textAlign: "center", padding: "16px 0" }}>
-                  <div style={{ fontSize: "48px", marginBottom: "12px" }}>✓</div>
-                  <p style={{ fontSize: "14px", lineHeight: "1.5", marginBottom: "20px" }}>
-                    Your password has been reset successfully. You can now log in with your new password.
-                  </p>
-                  <button className="nb-btn" style={{ padding: "12px", width: "100%" }} onClick={resetForgotFlow}>
-                    Back to Login
-                  </button>
-                </div>
-              )}
+        {registeredEmail && (
+          <div className="legal-overlay" role="dialog" aria-modal="true" aria-labelledby="registered-title">
+            <div className="legal-modal" style={{ maxWidth: "400px", textAlign: "center" }}>
+              <CheckCircle size={56} weight="fill" style={{ color: "var(--primary)" }} />
+              <h2 id="registered-title" style={{ margin: "8px 0", fontSize: "22px" }}>Account created!</h2>
+              <p style={{ fontSize: "14px", lineHeight: 1.5 }}>
+                Your UniPocket account for <strong>{registeredEmail}</strong> is ready. Log in to set up your categories and budgets.
+              </p>
+              <button className="nb-btn" style={{ width: "100%", padding: "12px" }} onClick={goToLoginAfterRegister} autoFocus>
+                <SignIn size={18} weight="bold" /> Go to login
+              </button>
             </div>
           </div>
         )}
@@ -951,105 +772,20 @@ export default function App() {
     );
   }
 
-  // Initial Onboarding Setup Wizard Overlay
-  if (!isSetupComplete) {
+  if (!user.setup_completed || setupReopened) {
     return (
-      <div className="app-container" style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "100vh" }}>
-        <div className="setup-box">
-          <div className="setup-stepper-header">
-            <h2 style={{ margin: 0, fontSize: "20px" }}>Initial Setup Wizard</h2>
-            <div style={{ display: "flex", gap: "8px" }}>
-              <div className={`setup-step-bubble ${setupStep >= 1 ? (setupStep > 1 ? "done" : "active") : ""}`}>1</div>
-              <div className={`setup-step-bubble ${setupStep >= 2 ? (setupStep > 2 ? "done" : "active") : ""}`}>2</div>
-              <div className={`setup-step-bubble ${setupStep >= 3 ? "done" : "active"}`}>3</div>
-            </div>
-          </div>
-
-          {setupStep === 1 && (
-            <div>
-              <h3>Step 1: Custom Categories</h3>
-              <p style={{ fontSize: "13px", lineHeight: "1.5", marginBottom: "16px" }}>
-                Add your own custom spending categories or use defaults.
-              </p>
-              
-              <form onSubmit={async (e) => {
-                e.preventDefault();
-                if (newCategoryInput.trim()) {
-                  await addCategorySilent(newCategoryInput.trim());
-                  setNewCategoryInput("");
-                }
-              }} style={{ display: "flex", gap: "8px", marginBottom: "16px" }}>
-                <input 
-                  type="text" 
-                  placeholder="New Category Name" 
-                  className="nb-input" 
-                  value={newCategoryInput} 
-                  onChange={e => setNewCategoryInput(e.target.value)} 
-                />
-                <button type="submit" className="nb-btn" style={{ padding: "10px 14px" }}><Plus size={18} /></button>
-              </form>
-
-              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "24px" }}>
-                {categories.map((c, i) => (
-                  <span key={i} className="sticker cyan" style={{ fontSize: "12px" }}>{c}</span>
-                ))}
-              </div>
-
-              <button className="nb-btn" style={{ width: "100%" }} onClick={() => setSetupStep(2)}>Next: Configure Budgets →</button>
-            </div>
-          )}
-
-          {setupStep === 2 && (
-            <div>
-              <h3>Step 2: Assign Budget Limits</h3>
-              <p style={{ fontSize: "13px", lineHeight: "1.5", marginBottom: "16px" }}>
-                Set monthly limit caps for spending categories to prevent budget leaks.
-              </p>
-
-              <form onSubmit={handleSetBudget} style={{ display: "flex", gap: "8px", marginBottom: "20px" }}>
-                <select className="nb-select" style={{ flex: 1 }} value={budgetForm.category} onChange={e => setBudgetForm({...budgetForm, category: e.target.value})}>
-                  {categories.map((c, idx) => <option key={idx} value={c}>{c}</option>)}
-                </select>
-                <input 
-                  type="number" 
-                  placeholder="Cap (₹)" 
-                  className="nb-input" 
-                  style={{ flex: 1 }} 
-                  required 
-                  value={budgetForm.limit} 
-                  onChange={e => setBudgetForm({...budgetForm, limit: e.target.value})} 
-                />
-                <button type="submit" className="nb-btn">Apply</button>
-              </form>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxHeight: "150px", overflowY: "auto", marginBottom: "24px" }}>
-                {budgets.length === 0 && <p style={{ fontSize: "12px", opacity: 0.7 }}>No caps set yet.</p>}
-                {budgets.map((b, idx) => (
-                  <div key={idx} style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", borderBottom: "1px dashed var(--border)", paddingBottom: "4px" }}>
-                    <span style={{ fontWeight: "bold" }}>{b.category}</span>
-                    <span>₹{parseFloat(b.amount_limit).toFixed(0)}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ display: "flex", gap: "10px" }}>
-                <button className="nb-btn" style={{ background: "var(--muted)", color: "var(--fg)", flex: 1 }} onClick={() => setSetupStep(1)}>Back</button>
-                <button className="nb-btn" style={{ flex: 2 }} onClick={() => setSetupStep(3)}>Next: Finalize →</button>
-              </div>
-            </div>
-          )}
-
-          {setupStep === 3 && (
-            <div style={{ textAlign: "center" }}>
-              <h3>Step 3: Setup Completed!</h3>
-              <p style={{ fontSize: "14px", lineHeight: "1.5", marginBottom: "24px" }}>
-                Awesome! Your UniPocket workspace is now configured. Welcome aboard!
-              </p>
-              <button className="nb-btn" style={{ width: "100%" }} onClick={() => setIsSetupComplete(true)}>🚀 Launch Platform</button>
-            </div>
-          )}
-        </div>
-      </div>
+      <>
+        <SetupWizard
+          user={user}
+          categories={categories}
+          budgets={budgets}
+          refresh={refreshCategories}
+          notify={notify}
+          onFinish={(nextUser) => { updateUser(nextUser); setSetupReopened(false); setActiveTab("dashboard"); refreshData(); }}
+          onCancel={setupReopened ? () => setSetupReopened(false) : null}
+        />
+        <Toasts toasts={toasts} onUndo={handleUndoExpense} />
+      </>
     );
   }
 
@@ -1069,15 +805,15 @@ export default function App() {
           </div>
 
           <div className="header-actions">
-            <button 
-              className="nb-btn" 
+            <button
+              className="nb-btn"
               style={{ background: "var(--muted)", color: "var(--fg)", padding: "8px 12px", fontSize: "13px" }}
               onClick={() => setTheme(theme === "light" ? "dark" : "light")}
             >
               {theme === "light" ? <><Moon size={16} /> Dark</> : <><Sun size={16} /> Light</>}
             </button>
-            
-            <button 
+
+            <button
               className="nb-btn"
               style={{ background: activeTab === "profile" ? "var(--accent)" : "var(--muted)", color: activeTab === "profile" ? "#000" : "var(--fg)", padding: "8px 14px", fontSize: "13px" }}
               onClick={() => setActiveTab("profile")}
@@ -1224,12 +960,12 @@ export default function App() {
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span style={{ fontSize: "12px", fontWeight: "bold" }}>Month:</span>
-                <input 
-                  type="month" 
-                  className="nb-input" 
+                <input
+                  type="month"
+                  className="nb-input"
                   style={{ width: "170px", padding: "6px 10px", fontSize: "13px" }}
-                  value={selectedMonth} 
-                  onChange={e => setSelectedMonth(e.target.value)} 
+                  value={selectedMonth}
+                  onChange={e => setSelectedMonth(e.target.value)}
                 />
               </div>
             </div>
@@ -1242,7 +978,7 @@ export default function App() {
                 {calendarDays.map((box, idx) => {
                   const isDayEmpty = box.day === null;
                   const spentToday = !isDayEmpty && dailySpending[box.dateString] ? dailySpending[box.dateString] : 0;
-                  
+
                   return (
                     <div key={idx} className={`calendar-day-cell ${isDayEmpty ? "empty" : ""}`}>
                       <span className="calendar-day-num">{box.day}</span>
@@ -1268,17 +1004,17 @@ export default function App() {
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
               <PlusCircle size={22} weight="bold" style={{ color: "var(--primary)" }} /> RECORD NEW TRANSACTION
             </h3>
-            
+
             <form onSubmit={handleAddExpense} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div>
                 <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Transaction Title</label>
-                <input 
-                  type="text" 
-                  placeholder="e.g. Chai, Zomato lunch, Uber ride, Book print" 
-                  className="nb-input" 
-                  required 
-                  value={expenseForm.title} 
-                  onChange={handleTitleChange} 
+                <input
+                  type="text"
+                  placeholder="e.g. Chai, Zomato lunch, Uber ride, Book print"
+                  className="nb-input"
+                  required
+                  value={expenseForm.title}
+                  onChange={handleTitleChange}
                 />
                 <span style={{ fontSize: "11px", opacity: 0.7, marginTop: "2px", display: "block" }}>
                   💡 Smart Auto-Detection enabled! Category adjusts as you type.
@@ -1300,32 +1036,33 @@ export default function App() {
               <div style={{ display: "flex", gap: "12px" }}>
                 <div style={{ flex: 1 }}>
                   <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Amount (INR ₹)</label>
-                  <input 
-                    type="number" 
+                  <input
+                    type="number"
                     step="0.01"
-                    placeholder="0.00" 
-                    className="nb-input" 
-                    required 
-                    value={expenseForm.amount} 
-                    onChange={e => setExpenseForm({...expenseForm, amount: e.target.value})} 
+                    placeholder="0.00"
+                    className="nb-input"
+                    required
+                    value={expenseForm.amount}
+                    onChange={e => setExpenseForm({...expenseForm, amount: e.target.value})}
                   />
                 </div>
                 <div style={{ flex: 1 }}>
                   <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Category</label>
                   <select className="nb-select" value={expenseForm.category} onChange={e => setExpenseForm({...expenseForm, category: e.target.value})}>
-                    {categories.map((c, idx) => <option key={idx} value={c}>{c}</option>)}
+                    {categoryNames.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
               </div>
 
               <div>
                 <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Transaction Date</label>
-                <input 
-                  type="date" 
-                  className="nb-input" 
-                  required 
-                  value={expenseForm.date} 
-                  onChange={e => setExpenseForm({...expenseForm, date: e.target.value})} 
+                <input
+                  type="date"
+                  className="nb-input"
+                  required
+                  max={localDateString()}
+                  value={expenseForm.date}
+                  onChange={e => setExpenseForm({...expenseForm, date: e.target.value})}
                 />
               </div>
 
@@ -1350,16 +1087,43 @@ export default function App() {
                   <p style={{ fontSize: "12px", opacity: 0.6, marginTop: "4px" }}>Use the form on the left to record your first outflow!</p>
                 </div>
               ) : (
-                filteredExpenses.map((item, idx) => (
-                  <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px 14px", background: "var(--muted)", border: "2px solid var(--border)", borderRadius: "8px", boxShadow: "2px 2px 0px var(--shadow)" }}>
+                filteredExpenses.map(item => editingExpense?.id === item.id ? (
+                  <form key={item.id} onSubmit={handleSaveExpenseEdit} className="ledger-row editing">
+                    <input className="nb-input" aria-label="Title" required maxLength={100} value={editingExpense.title}
+                      onChange={e => setEditingExpense({ ...editingExpense, title: e.target.value })} />
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <input className="nb-input" aria-label="Amount" type="number" step="0.01" min="0.01" required value={editingExpense.amount}
+                        onChange={e => setEditingExpense({ ...editingExpense, amount: e.target.value })} />
+                      <select className="nb-select" aria-label="Category" value={editingExpense.category}
+                        onChange={e => setEditingExpense({ ...editingExpense, category: e.target.value })}>
+                        {categoryNames.map(c => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <input className="nb-input" aria-label="Date" type="date" required max={localDateString()} value={editingExpense.date}
+                        onChange={e => setEditingExpense({ ...editingExpense, date: e.target.value })} />
+                    </div>
+                    <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
+                      <button type="button" className="nb-btn secondary-btn small" onClick={() => setEditingExpense(null)}>Cancel</button>
+                      <button type="submit" className="nb-btn small">Save</button>
+                    </div>
+                  </form>
+                ) : (
+                  <div key={item.id} className="ledger-row">
                     <div>
                       <div style={{ fontWeight: "700", fontSize: "14px" }}>{item.title}</div>
                       <div style={{ fontSize: "11px", opacity: 0.7, marginTop: "2px" }}>
                         {item.date} • <span className="sticker pink" style={{ fontSize: "10px", padding: "2px 6px" }}>{item.category}</span>
                       </div>
                     </div>
-                    <div style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "Space Grotesk" }}>
-                      -₹{parseFloat(item.amount).toFixed(2)}
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <span style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "Space Grotesk", marginRight: "6px" }}>
+                        -₹{item.amount.toFixed(2)}
+                      </span>
+                      <button type="button" className="icon-btn" aria-label={`Edit ${item.title}`} onClick={() => setEditingExpense({ ...item })}>
+                        <PencilSimple size={16} weight="bold" />
+                      </button>
+                      <button type="button" className="icon-btn danger" aria-label={`Delete ${item.title}`} onClick={() => handleDeleteExpense(item)}>
+                        <Trash size={16} weight="bold" />
+                      </button>
                     </div>
                   </div>
                 ))
@@ -1375,31 +1139,31 @@ export default function App() {
           {/* LEFT COLUMN: SET CATEGORIZED BUDGET CAPS */}
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0" }}>SET CATEGORIZED BUDGET CAPS 🎯</h3>
-            
+
             <form onSubmit={handleSetBudget} style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
               <div style={{ display: "flex", gap: "8px" }}>
-                <button 
+                <button
                   type="button"
-                  className="nb-btn" 
-                  style={{ 
-                    flex: 1, 
-                    padding: "8px", 
-                    fontSize: "12px", 
-                    background: budgetCategoryMode === "select" ? "var(--primary)" : "var(--muted)", 
+                  className="nb-btn"
+                  style={{
+                    flex: 1,
+                    padding: "8px",
+                    fontSize: "12px",
+                    background: budgetCategoryMode === "select" ? "var(--primary)" : "var(--muted)",
                     color: budgetCategoryMode === "select" ? "#000000" : "var(--fg)"
                   }}
                   onClick={() => setBudgetCategoryMode("select")}
                 >
                   Select Category
                 </button>
-                <button 
+                <button
                   type="button"
-                  className="nb-btn" 
-                  style={{ 
-                    flex: 1, 
-                    padding: "8px", 
-                    fontSize: "12px", 
-                    background: budgetCategoryMode === "custom" ? "var(--primary)" : "var(--muted)", 
+                  className="nb-btn"
+                  style={{
+                    flex: 1,
+                    padding: "8px",
+                    fontSize: "12px",
+                    background: budgetCategoryMode === "custom" ? "var(--primary)" : "var(--muted)",
                     color: budgetCategoryMode === "custom" ? "#000000" : "var(--fg)"
                   }}
                   onClick={() => setBudgetCategoryMode("custom")}
@@ -1411,39 +1175,48 @@ export default function App() {
               <div style={{ display: "flex", gap: "10px" }}>
                 {budgetCategoryMode === "select" ? (
                   <select className="nb-select" style={{ flex: 1.5 }} value={budgetForm.category} onChange={e => setBudgetForm({...budgetForm, category: e.target.value})}>
-                    {categories.map((c, idx) => <option key={idx} value={c}>{c}</option>)}
+                    {categoryNames.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 ) : (
-                  <input 
-                    type="text" 
-                    placeholder="New Category Name" 
-                    className="nb-input" 
-                    style={{ flex: 1.5 }} 
-                    required 
-                    value={customCategoryName} 
-                    onChange={e => setCustomCategoryName(e.target.value)} 
+                  <input
+                    type="text"
+                    placeholder="New Category Name"
+                    className="nb-input"
+                    style={{ flex: 1.5 }}
+                    required
+                    value={customCategoryName}
+                    onChange={e => setCustomCategoryName(e.target.value)}
                   />
                 )}
-                <input type="number" placeholder="Cap (₹)" className="nb-input" style={{ flex: 1 }} value={budgetForm.limit} onChange={e => setBudgetForm({...budgetForm, limit: e.target.value})} />
+                <input type="number" min="1" step="0.01" placeholder="Monthly cap (₹)" className="nb-input" style={{ flex: 1 }} required value={budgetForm.limit} onChange={e => setBudgetForm({...budgetForm, limit: e.target.value})} />
               </div>
               <button type="submit" className="nb-btn">Apply Budget Cap</button>
             </form>
 
-            <h4 style={{ fontSize: "14px", borderBottom: "2px dashed var(--border)", paddingBottom: "8px", marginBottom: "12px" }}>ACTIVE CATEGORY BUDGET METERS</h4>
+            <h4 style={{ fontSize: "14px", borderBottom: "2px dashed var(--border)", paddingBottom: "8px", marginBottom: "12px" }}>BUDGETS FOR {selectedMonth}</h4>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               {budgets.length === 0 && <p style={{ fontSize: "13px", opacity: 0.7 }}>No active budget limits configured yet.</p>}
               {budgets.map((b, idx) => {
-                const currentSpent = categoryDataMap[b.category] || 0;
+                const currentSpent = monthCategorySpent[b.category] || 0;
                 const ratio = Math.min((currentSpent / b.amount_limit) * 100, 100);
                 const isBreached = currentSpent > b.amount_limit;
-                
+
                 return (
                   <div key={idx} style={{ fontSize: "13px", padding: "10px", background: "var(--muted)", border: "2px solid var(--border)", borderRadius: "8px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", fontWeight: "bold", marginBottom: "4px" }}>
                       <span>{b.category}</span>
-                      <span style={{ color: isBreached ? "var(--destructive)" : "var(--fg)" }}>
-                        ₹{currentSpent.toFixed(0)} / ₹{parseFloat(b.amount_limit).toFixed(0)}
+                      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        <span style={{ color: isBreached ? "var(--destructive)" : "var(--fg)" }}>
+                          ₹{currentSpent.toFixed(0)} / ₹{b.amount_limit.toFixed(0)}
+                        </span>
+                        <button type="button" className="icon-btn" aria-label={`Edit ${b.category} budget`}
+                          onClick={() => { setBudgetCategoryMode("select"); setBudgetForm({ category: b.category, limit: String(b.amount_limit) }); }}>
+                          <PencilSimple size={14} weight="bold" />
+                        </button>
+                        <button type="button" className="icon-btn danger" aria-label={`Remove ${b.category} budget`} onClick={() => handleDeleteBudget(b)}>
+                          <Trash size={14} weight="bold" />
+                        </button>
                       </span>
                     </div>
                     <div className="bar-track">
@@ -1463,23 +1236,23 @@ export default function App() {
             </h3>
 
             <form onSubmit={handleAddSavingsGoal} style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
-              <input 
-                type="text" 
-                placeholder="Goal (e.g. Laptop, Trip)" 
-                className="nb-input" 
-                style={{ flex: 2 }} 
-                required 
-                value={savingsForm.goal_name} 
-                onChange={e => setSavingsForm({...savingsForm, goal_name: e.target.value})} 
+              <input
+                type="text"
+                placeholder="Goal (e.g. Laptop, Trip)"
+                className="nb-input"
+                style={{ flex: 2 }}
+                required
+                value={savingsForm.goal_name}
+                onChange={e => setSavingsForm({...savingsForm, goal_name: e.target.value})}
               />
-              <input 
-                type="number" 
-                placeholder="Target (₹)" 
-                className="nb-input" 
-                style={{ flex: 1.5 }} 
-                required 
-                value={savingsForm.target_amount} 
-                onChange={e => setSavingsForm({...savingsForm, target_amount: e.target.value})} 
+              <input
+                type="number"
+                placeholder="Target (₹)"
+                className="nb-input"
+                style={{ flex: 1.5 }}
+                required
+                value={savingsForm.target_amount}
+                onChange={e => setSavingsForm({...savingsForm, target_amount: e.target.value})}
               />
               <button type="submit" className="nb-btn">Create</button>
             </form>
@@ -1490,57 +1263,69 @@ export default function App() {
               </div>
             ) : (
               <div className="jar-grid">
-                {savings.map((s, idx) => {
+                {savings.map(s => {
                   const target = parseFloat(s.target_amount);
                   const current = parseFloat(s.current_saved);
                   const ratio = Math.min((current / target) * 100, 100);
                   const isCompleted = ratio >= 100;
-                  
+
                   return (
-                    <div key={idx} className="jar-card">
+                    <div key={s.id} className="jar-card">
                       <div className="jar-lid"></div>
                       <div className="jar-container">
                         <div className="jar-percentage">{ratio.toFixed(0)}%</div>
-                        <div 
-                          className={`jar-liquid ${isCompleted ? "completed" : ""}`} 
-                          style={{ height: `${ratio}%` }} 
+                        <div
+                          className={`jar-liquid ${isCompleted ? "completed" : ""}`}
+                          style={{ height: `${ratio}%` }}
                         />
                       </div>
                       <div style={{ fontWeight: "700", fontSize: "13px", marginTop: "4px" }}>{s.goal_name}</div>
                       <div style={{ fontSize: "11px", opacity: 0.8, marginBottom: "8px" }}>
                         ₹{current.toFixed(0)} / ₹{target.toFixed(0)}
                       </div>
-                      
-                      {!isCompleted && (
-                        <div style={{ display: "flex", gap: "4px", width: "100%" }}>
-                          <input 
-                            type="number" 
-                            placeholder="₹" 
-                            className="nb-input" 
-                            style={{ padding: "4px 6px", fontSize: "11px", height: "28px", minWidth: "0" }}
-                            value={depositAmounts[s.id] || ""}
-                            onChange={e => setDepositAmounts({ ...depositAmounts, [s.id]: e.target.value })}
-                          />
-                          <button 
-                            onClick={() => handleDepositSavings(s.id, depositAmounts[s.id], current, target)} 
-                            className="nb-btn" 
-                            style={{ padding: "4px 8px", fontSize: "10px", height: "28px" }}
-                          >
-                            Deposit
-                          </button>
-                        </div>
-                      )}
+
                       {isCompleted && (
-                        <span className="sticker pink" style={{ fontSize: "10px", padding: "4px", width: "100%", textAlign: "center" }}>
+                        <span className="sticker pink" style={{ fontSize: "10px", padding: "4px", width: "100%", textAlign: "center", marginBottom: "6px" }}>
                           🎉 GOAL MET!
                         </span>
                       )}
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="₹ amount"
+                        aria-label={`Amount for ${s.goal_name}`}
+                        className="nb-input"
+                        style={{ padding: "4px 6px", fontSize: "11px", height: "28px", minWidth: "0", width: "100%" }}
+                        value={depositAmounts[s.id] || ""}
+                        onChange={e => setDepositAmounts({ ...depositAmounts, [s.id]: e.target.value })}
+                      />
+                      <div style={{ display: "flex", gap: "4px", width: "100%", marginTop: "4px" }}>
+                        {!isCompleted && (
+                          <button onClick={() => handleSavingsTransfer(s, "deposit")} className="nb-btn small" style={{ flex: 1 }}>Add</button>
+                        )}
+                        <button onClick={() => handleSavingsTransfer(s, "withdraw")} className="nb-btn secondary-btn small" style={{ flex: 1 }}
+                          disabled={current <= 0}>Withdraw</button>
+                        <button onClick={() => handleDeleteGoal(s)} className="icon-btn danger" aria-label={`Delete ${s.goal_name} goal`}>
+                          <Trash size={14} weight="bold" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {activeTab === "budgets" && (
+        <div className="nb-card">
+          <h3 style={{ margin: "0 0 6px 0" }}>MANAGE CATEGORIES</h3>
+          <p style={{ fontSize: "13px", opacity: 0.8, marginTop: 0 }}>
+            Rename or delete categories. Expenses in a deleted category move to "Other".
+          </p>
+          <CategoryManager categories={categories} onChange={refreshData} notify={notify} />
         </div>
       )}
 
@@ -1551,7 +1336,7 @@ export default function App() {
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
               <ChartBar size={24} weight="bold" style={{ color: "var(--primary)" }} /> SPENDING DISTRIBUTION MATRIX 📊
             </h3>
-            
+
             {chartData.length === 0 ? (
               <div style={{ textAlign: "center", padding: "40px", border: "2px dashed var(--border)", borderRadius: "8px" }}>
                 <p style={{ color: "var(--fg)", opacity: 0.7, fontSize: "14px" }}>No transactions mapped for this period ({viewPeriod === "all" ? "All-Time" : viewPeriod === "week" ? "This Week" : selectedMonth}) to render matrix.</p>
@@ -1562,9 +1347,9 @@ export default function App() {
                   <BarChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                     <XAxis dataKey="category" stroke="var(--fg)" tick={{ fontSize: 12, fontWeight: "bold" }} />
                     <YAxis stroke="var(--fg)" tick={{ fontSize: 12, fontWeight: "bold" }} />
-                    <Tooltip 
-                      cursor={{ fill: 'rgba(255,255,255,0.05)' }} 
-                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: 'Space Grotesk' }} 
+                    <Tooltip
+                      cursor={{ fill: 'rgba(255,255,255,0.05)' }}
+                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: 'Space Grotesk' }}
                     />
                     <Bar dataKey="amount" fill="#ccff00" stroke="var(--border)" strokeWidth={2} radius={[6, 6, 0, 0]} isAnimationActive={false}>
                       {chartData.map((entry, index) => (
@@ -1580,7 +1365,7 @@ export default function App() {
           {/* CATEGORY BREAKDOWN GRID */}
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0" }}>CATEGORY OUTFLOW BREAKDOWN</h3>
-            
+
             {chartData.length === 0 ? (
               <p style={{ fontSize: "13px", opacity: 0.7 }}>No breakdown data available.</p>
             ) : (
@@ -1611,23 +1396,38 @@ export default function App() {
           <h3 style={{ borderBottom: "2px solid var(--border)", paddingBottom: "12px", marginBottom: "18px" }}>USER PROFILE SETTINGS 👤</h3>
           <form onSubmit={handleUpdateProfileSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             <div>
-              <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Full Name</label>
-              <input type="text" className="nb-input" required value={profileForm.name} onChange={e => setProfileForm({...profileForm, name: e.target.value})} />
+              <label htmlFor="profile-student-id" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Student ID</label>
+              <input id="profile-student-id" type="text" className="nb-input" value={user.student_id} disabled />
             </div>
             <div>
-              <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>College Email</label>
-              <input type="email" className="nb-input" required value={profileForm.email} onChange={e => setProfileForm({...profileForm, email: e.target.value})} />
+              <label htmlFor="profile-name" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Full name</label>
+              <input id="profile-name" type="text" className="nb-input" required minLength={2} value={profileForm.name} onChange={e => setProfileForm({...profileForm, name: e.target.value})} />
             </div>
             <div>
-              <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Contact Number</label>
-              <input type="text" className="nb-input" value={profileForm.contact_number} onChange={e => setProfileForm({...profileForm, contact_number: e.target.value})} />
+              <label htmlFor="profile-email" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>College email</label>
+              <input id="profile-email" type="email" className="nb-input" required placeholder={`yourname@${EMAIL_DOMAIN}`} value={profileForm.email} onChange={e => setProfileForm({...profileForm, email: e.target.value})} />
             </div>
             <div>
-              <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>New Password (Leave blank to keep current)</label>
-              <input type="password" className="nb-input" value={profileForm.password} onChange={e => setProfileForm({...profileForm, password: e.target.value})} />
+              <label htmlFor="profile-phone" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Contact number</label>
+              <input id="profile-phone" type="tel" className="nb-input" value={profileForm.contact_number} onChange={e => setProfileForm({...profileForm, contact_number: e.target.value})} />
             </div>
-            <button type="submit" className="nb-btn" style={{ marginTop: "10px" }}>Update Profile Details</button>
+            <button type="submit" className="nb-btn" style={{ marginTop: "6px" }}>Save profile</button>
           </form>
+
+          <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>CHANGE PASSWORD</h4>
+          <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <input type="password" className="nb-input" aria-label="Current password" placeholder="Current password" autoComplete="current-password" required
+              value={passwordForm.current_password} onChange={e => setPasswordForm({ ...passwordForm, current_password: e.target.value })} />
+            <input type="password" className="nb-input" aria-label="New password" placeholder="New password (8+ characters, a letter and a number)" autoComplete="new-password" required minLength={8}
+              value={passwordForm.new_password} onChange={e => setPasswordForm({ ...passwordForm, new_password: e.target.value })} />
+            <input type="password" className="nb-input" aria-label="Confirm new password" placeholder="Confirm new password" autoComplete="new-password" required
+              value={passwordForm.confirm} onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })} />
+            <button type="submit" className="nb-btn">Change password</button>
+          </form>
+
+          <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>SETUP</h4>
+          <p style={{ fontSize: "13px", opacity: 0.8 }}>Walk through categories and budgets again.</p>
+          <button type="button" className="nb-btn secondary-btn" onClick={() => setSetupReopened(true)}>Open setup wizard</button>
         </div>
       )}
 
@@ -1643,8 +1443,8 @@ export default function App() {
               <Lightbulb size={22} weight="fill" />
               <span style={{ fontWeight: "800", fontSize: "14px", fontFamily: "Space Grotesk" }}>Pocky - AI Coach</span>
             </div>
-            <button 
-              onClick={() => setChatOpen(false)} 
+            <button
+              onClick={() => setChatOpen(false)}
               style={{ background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}
             >
               <X size={20} weight="bold" style={{ color: "#000000" }} />
@@ -1659,12 +1459,12 @@ export default function App() {
             {chatLoading && <div className="chat-bubble ai" style={{ opacity: 0.6 }}>Pocky is thinking...</div>}
           </div>
           <form onSubmit={handleSendChat} className="chat-input-bar">
-            <input 
-              type="text" 
-              placeholder="Ask Pocky anything about your budget..." 
-              value={chatInput} 
-              onChange={e => setChatInput(e.target.value)} 
-              disabled={chatLoading} 
+            <input
+              type="text"
+              placeholder="Ask Pocky anything about your budget..."
+              value={chatInput}
+              onChange={e => setChatInput(e.target.value)}
+              disabled={chatLoading}
             />
             <button type="submit" disabled={chatLoading}>Ask</button>
           </form>
@@ -1733,24 +1533,43 @@ export default function App() {
         </div>
       )}
 
-      {/* INTERACTIVE TOAST NOTIFICATIONS STACK WITH INLINE UNDO BUTTON */}
-      {toasts.length > 0 && (
-        <div className="toast-stack">
-          {toasts.map(toast => (
-            <div key={toast.id} className="toast-item">
-              <div className="toast-message">
-                <span>⚡</span>
-                <span>{toast.message}</span>
-              </div>
-              {toast.expenseId && (
-                <button className="toast-undo-btn" onClick={() => handleUndoExpense(toast.id, toast.expenseId)}>
-                  UNDO
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
+      <Toasts toasts={toasts} onUndo={handleUndoExpense} />
+    </div>
+  );
+}
+
+function AuthField({ id, label, hint, error, children }) {
+  return (
+    <div>
+      <label htmlFor={id} style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>{label}</label>
+      {React.cloneElement(children, {
+        "aria-invalid": error ? true : undefined,
+        "aria-describedby": error || hint ? `${id}-help` : undefined,
+        className: `${children.props.className}${error ? " invalid" : ""}`
+      })}
+      {(error || hint) && (
+        <div id={`${id}-help`} className={error ? "field-error" : "field-hint"}>{error || hint}</div>
       )}
+    </div>
+  );
+}
+
+function Toasts({ toasts, onUndo }) {
+  if (toasts.length === 0) return null;
+  const icons = { success: "✓", error: "⚠", info: "ℹ" };
+  return (
+    <div className="toast-stack" role="status" aria-live="polite">
+      {toasts.map(toast => (
+        <div key={toast.id} className={`toast-item ${toast.type}`}>
+          <div className="toast-message">
+            <span>{icons[toast.type]}</span>
+            <span>{toast.message}</span>
+          </div>
+          {toast.undoExpenseId && (
+            <button className="toast-undo-btn" onClick={() => onUndo(toast.id, toast.undoExpenseId)}>UNDO</button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
