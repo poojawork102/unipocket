@@ -1,8 +1,7 @@
 import os
 
-os.environ['POSTGRES_URL'] = 'postgresql://neondb_owner:npg_nzPc5FUYdJ6x@ep-green-rice-b86af885-pooler.c-14.us-east-1.aws.neon.tech/neondb?sslmode=require'
-
-# Load SMTP credentials from api/.env if present
+# Load POSTGRES_URL and SMTP credentials from api/.env if present
+# (copy them from Vercel: `vercel env pull api/.env`)
 env_path = os.path.join(os.path.dirname(__file__), 'api', '.env')
 if os.path.exists(env_path):
     with open(env_path) as f:
