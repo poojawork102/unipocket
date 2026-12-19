@@ -1,7 +1,8 @@
 const { chromium } = require("playwright");
 
-const BASE = "http://localhost:5055";
-const SHOTS = "/tmp/claude-0/s/003857520117/scratchpad/e2e";
+const BASE = process.env.BASE_URL || "http://localhost:5055";
+const SHOTS = process.env.SCREENSHOT_DIR || __dirname + "/screenshots";
+require("fs").mkdirSync(SHOTS, { recursive: true });
 let step = 0;
 const results = [];
 
