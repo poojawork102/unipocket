@@ -1,45 +1,47 @@
 # UniPocket
 
-Personal finance tracker for MIT-WPU students: expenses, category budgets, savings goals and a rule-based spending coach.
+A simple finance tracker for college students: log expenses (by typing or by voice), set category budgets, track savings goals, and get weekly, monthly and yearly reports with tips to spend smarter.
 
-- **Frontend:** React 18 + Vite + Tailwind CSS in `frontend/`
-- **API:** Flask on Vercel Python functions in `api/` (entry `api/index.py`, code in `api/_lib/`)
-- **Database:** Postgres (Neon via the Vercel Marketplace). Schema is created and upgraded by versioned migrations (`schema_migrations`) on first request, guarded by an advisory lock.
+**Live:** https://uni-pocket.vercel.app
 
-## Environment variables
+## Features
 
-| Name | Required | Purpose |
-|---|---|---|
-| `POSTGRES_URL` (or `DATABASE_URL`) | yes | Database connection |
-| `SECRET_KEY` | yes on Vercel | Signs session tokens |
+- Expenses with auto-detected categories, edit, delete and undo
+- Voice logging: tap the mic in the chat and say "I spent 250 on lunch", then confirm
+- Category budgets, savings goals, and a rule-based money coach
+- Reports (week, month, year) with spending guidance and a print-to-PDF view
+- Light and dark themes, works on phones
 
-## Local development
+## Stack
+
+React 19 + Vite + Tailwind (`frontend/`), Flask on Vercel Python functions (`api/`), Postgres on Neon. No AI service or paid API is used.
+
+## Run locally
 
 ```bash
 pip install -r api/requirements.txt
 echo "POSTGRES_URL=postgresql://user:pass@localhost:5432/unipocket" > api/.env   # git-ignored
-python start_backend.py            # API on :5000
-cd frontend && npm install && npm run dev   # UI on :3000, proxies /api
+python start_backend.py                      # API on :5000
+cd frontend && npm install && npm run dev    # UI on :3000
 ```
 
-## Tests and CI
+On Vercel set `POSTGRES_URL` and `SECRET_KEY`.
+
+## Tests
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/unipocket_test python -m pytest tests -q
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs the pytest suite against Postgres and builds the frontend with `CI=true` on every push.
-`e2e/flow.js` is a Playwright walkthrough of the whole UI (see `e2e/server.py`).
+CI runs these and the frontend build on every push. `e2e/` holds Playwright browser suites (`flow.js`, `ext.js`, `voice.js`, `reports.js`), served by `e2e/server.py`.
 
-## API (all JSON, `Authorization: Bearer <token>` except auth routes)
+## Roadmap
 
-- `POST /api/auth/register | login`
-- `GET/PATCH /api/me`, `POST /api/me/password`, `PUT /api/me/setup`
-- `GET/POST /api/categories`, `PATCH/DELETE /api/categories/<id>` (deleting moves expenses to "Other")
-- `GET/POST /api/expenses`, `PATCH/DELETE /api/expenses/<id>`
-- `GET/PUT /api/budgets`, `DELETE /api/budgets/<id>`
-- `GET/POST /api/savings`, `PATCH/DELETE /api/savings/<id>`, `POST /api/savings/<id>/deposit | withdraw`
-- `GET /api/coach/tip`, `POST /api/coach/chat`
-- `GET /api/health`
+**Auto-logging UPI payments** (a website cannot read UPI or SMS, so this needs one of these):
+1. Share a bank SMS or UPI notification to UniPocket and confirm the parsed entry (with duplicate protection).
+2. A personal token so iPhone Shortcuts or Android Tasker can send each bank SMS automatically.
+3. Android app that reads bank SMS in the background (needs Google Play approval).
 
-Sign-up only accepts `yourname@mitwpu.edu.in` addresses.
+**Later:** import bank or UPI statements, weekly summary reminders, Hinglish voice parsing, income tracking and savings rate.
+
+Sign-up accepts `@mitwpu.edu.in` addresses only.
