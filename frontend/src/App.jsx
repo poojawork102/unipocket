@@ -36,7 +36,7 @@ function validateAuthForm(form, mode) {
 }
 
 function AppMain() {
-  const [theme, setTheme] = useState("dark");
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("unipocket_theme") === "light" ? "light" : "dark"; } catch { return "dark"; } });
   const [user, setUser] = useState(() => loadSession()?.user || null);
   const [authMode, setAuthMode] = useState("login"); // login or signup
   const [activeTab, setActiveTab] = useState("dashboard"); // dashboard, transactions, budgets, analytics, profile
@@ -181,6 +181,7 @@ function AppMain() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem("unipocket_theme", theme); } catch { /* storage unavailable */ }
   }, [theme]);
 
   useEffect(() => {
@@ -716,7 +717,7 @@ function AppMain() {
         {registeredEmail && (
           <div className="legal-overlay" role="dialog" aria-modal="true" aria-labelledby="registered-title">
             <div className="legal-modal" style={{ maxWidth: "400px", textAlign: "center" }}>
-              <CheckCircle size={56} weight="fill" style={{ color: "var(--primary)", display: "block", margin: "0 auto" }} />
+              <CheckCircle size={56} weight="fill" style={{ color: "var(--accent)", display: "block", margin: "0 auto" }} />
               <h2 id="registered-title" style={{ margin: "8px 0", fontSize: "22px" }}>Account created!</h2>
               <p style={{ fontSize: "14px", lineHeight: 1.5 }}>
                 Your UniPocket account for <strong>{registeredEmail}</strong> is ready. Log in to set up your categories and budgets.
@@ -955,12 +956,12 @@ function AppMain() {
             <div className="kpi-card">
               <div className="kpi-card-header">
                 <span className="kpi-title">Savings Goal Progress</span>
-                <div className="kpi-icon" style={{ background: "rgba(168, 213, 186, 0.15)", color: "var(--primary)" }}>
+                <div className="kpi-icon" style={{ background: "rgba(168, 213, 186, 0.15)", color: "var(--accent)" }}>
                   <Target size={22} weight="bold" />
                 </div>
               </div>
               <div>
-                <h2 className="kpi-value" style={{ color: "var(--primary)" }}>₹{totalSaved.toFixed(0)} <span style={{ fontSize: "14px", color: "var(--fg)", opacity: 0.6 }}>/ ₹{totalSavingsTarget.toFixed(0)}</span></h2>
+                <h2 className="kpi-value" style={{ color: "var(--accent)" }}>₹{totalSaved.toFixed(0)} <span style={{ fontSize: "14px", color: "var(--fg)", opacity: 0.6 }}>/ ₹{totalSavingsTarget.toFixed(0)}</span></h2>
                 <div className="bar-track" style={{ marginTop: "8px" }}>
                   <div className="bar-fill" style={{ width: `${overallSavingsProgress}%`, background: "var(--primary)" }} />
                 </div>
@@ -1019,7 +1020,7 @@ function AppMain() {
           {/* LEFT COLUMN: Add a transaction FORM */}
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
-              <PlusCircle size={22} weight="bold" style={{ color: "var(--primary)" }} /> Add a transaction
+              <PlusCircle size={22} weight="bold" style={{ color: "var(--accent)" }} /> Add a transaction
             </h3>
 
             <form onSubmit={withBusy(handleAddExpense)} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
@@ -1030,6 +1031,7 @@ function AppMain() {
                   placeholder="e.g. Chai, Zomato lunch, Uber ride, Book print"
                   className="nb-input"
                   required
+                  maxLength={100}
                   value={expenseForm.title}
                   onChange={handleTitleChange}
                 />
@@ -1125,14 +1127,14 @@ function AppMain() {
                   </form>
                 ) : (
                   <div key={item.id} className="ledger-row">
-                    <div>
+                    <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                       <div style={{ fontWeight: "700", fontSize: "14px" }}>{item.title}</div>
                       <div style={{ fontSize: "11px", opacity: 0.7, marginTop: "2px" }}>
                         {item.date} • <span className="sticker pink" style={{ fontSize: "10px", padding: "2px 6px" }}>{item.category}</span>
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "Space Grotesk", marginRight: "6px" }}>
+                      <span style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "inherit", marginRight: "6px" }}>
                         -₹{item.amount.toFixed(2)}
                       </span>
                       <button type="button" className="icon-btn" aria-label={`Edit ${item.title}`} onClick={() => setEditingExpense({ ...item })}>
@@ -1351,7 +1353,7 @@ function AppMain() {
         <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
-              <ChartBar size={24} weight="bold" style={{ color: "var(--primary)" }} /> Spending by category
+              <ChartBar size={24} weight="bold" style={{ color: "var(--accent)" }} /> Spending by category
             </h3>
 
             {chartData.length === 0 ? (
@@ -1366,7 +1368,7 @@ function AppMain() {
                     <YAxis stroke="var(--fg)" tick={{ fontSize: 12, fontWeight: "bold" }} />
                     <Tooltip
                       cursor={{ fill: 'rgba(255,255,255,0.05)' }}
-                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: 'Space Grotesk' }}
+                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: "inherit" }}
                     />
                     <Bar dataKey="amount" fill="#A8D5BA" stroke="var(--border)" strokeWidth={1} radius={[6, 6, 0, 0]} isAnimationActive={false}>
                       {chartData.map((entry, index) => (
@@ -1395,7 +1397,7 @@ function AppMain() {
                         <span style={{ fontWeight: "700", fontSize: "14px" }}>{c.category}</span>
                         <span className="sticker" style={{ background: colors[idx % colors.length], color: "#000" }}>{pct.toFixed(1)}%</span>
                       </div>
-                      <div style={{ fontSize: "20px", fontWeight: "800", fontFamily: "Space Grotesk", color: "var(--fg)" }}>
+                      <div style={{ fontSize: "20px", fontWeight: "800", fontFamily: "inherit", color: "var(--fg)" }}>
                         ₹{c.amount.toFixed(2)}
                       </div>
                     </div>
@@ -1458,7 +1460,7 @@ function AppMain() {
           <div className="chat-drawer-header">
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <Lightbulb size={22} weight="fill" />
-              <span style={{ fontWeight: "800", fontSize: "14px", fontFamily: "Space Grotesk" }}>Pocky - AI Coach</span>
+              <span style={{ fontWeight: "800", fontSize: "14px", fontFamily: "inherit" }}>Pocky - AI Coach</span>
             </div>
             <button
               onClick={() => setChatOpen(false)}
