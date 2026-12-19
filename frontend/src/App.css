@@ -1131,3 +1131,29 @@ svg { display: inline-block; vertical-align: middle; }
 .draft-card[data-status="dismissed"] { opacity: 0.6; }
 .chat-input-bar input { min-width: 0; }
 .chat-input-bar button { flex-shrink: 0; }
+
+/* ---- Reports ---- */
+.report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.report-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; font-size: 14px; }
+.insight-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.insight { padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 8px; font-size: 14px; line-height: 1.5; }
+.insight.warn { border-left-color: var(--destructive); }
+.insight.tip { border-left-color: var(--orange); }
+.insight.good { border-left-color: var(--primary); }
+.cat-bar-row { margin-bottom: 12px; }
+.cat-bar-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 4px; }
+.cat-bar { height: 8px; background: var(--muted); border-radius: 4px; overflow: hidden; }
+.cat-bar > div { height: 100%; background: var(--primary); border-radius: 4px; }
+.report-print { display: none; }
+@media print {
+  body * { visibility: hidden; }
+  html, body { background: #fff !important; }
+  .report-print, .report-print * { visibility: visible; }
+  .report-print { display: block; position: absolute; left: 0; top: 0; width: 100%; padding: 0 8mm; color: #111; background: #fff; font-size: 12px; }
+  .report-print h1 { font-size: 20px; margin: 0 0 4px; }
+  .report-print h2 { font-size: 14px; margin: 16px 0 6px; }
+  .report-print table { width: 100%; border-collapse: collapse; }
+  .report-print th, .report-print td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ccc; }
+  .report-print tr { break-inside: avoid; }
+  .toast-container, .chat-floating-btn, .cookie-banner { display: none !important; }
+}
