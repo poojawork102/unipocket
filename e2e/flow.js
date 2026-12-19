@@ -208,7 +208,7 @@ async function check(name, fn) {
 
     await check("coach chat answers from real data", async () => {
       await page.locator(".chat-floating-btn").click();
-      await page.getByPlaceholder("Ask Pocky anything").fill("how much have I spent");
+      await page.getByLabel("Message Pocky").fill("how much have I spent");
       await page.getByRole("button", { name: "Ask" }).click();
       await expect(page.locator(".chat-bubble.ai", { hasText: "₹3,500 so far this month" }));
       await page.locator(".chat-drawer-header button").click();
