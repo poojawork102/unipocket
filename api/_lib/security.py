@@ -10,24 +10,10 @@ from . import config, db
 from .errors import TooManyRequests, Unauthorized
 
 _sessions = URLSafeTimedSerializer(config.SECRET_KEY, salt="unipocket.session")
-_resets = URLSafeTimedSerializer(config.SECRET_KEY, salt="unipocket.password-reset")
 
 
 def issue_session_token(user):
     return _sessions.dumps({"sid": user["student_id"], "v": user["token_version"]})
-
-
-def issue_reset_token(user, code_id):
-    return _resets.dumps({"sid": user["student_id"], "v": user["token_version"], "code": code_id})
-
-
-def read_reset_token(token):
-    try:
-        return _resets.loads(token, max_age=config.RESET_TOKEN_TTL_SECONDS)
-    except SignatureExpired:
-        raise Unauthorized("Your reset session expired. Please request a new code.")
-    except (BadSignature, TypeError):
-        raise Unauthorized("Invalid reset session. Please request a new code.")
 
 
 def require_auth(view):

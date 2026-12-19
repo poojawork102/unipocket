@@ -11,8 +11,7 @@ Personal finance tracker for MIT-WPU students: expenses, category budgets, savin
 | Name | Required | Purpose |
 |---|---|---|
 | `POSTGRES_URL` (or `DATABASE_URL`) | yes | Database connection |
-| `SECRET_KEY` | yes on Vercel | Signs session and reset tokens |
-| `SMTP_EMAIL`, `SMTP_PASSWORD` | for forgot-password | Sends reset codes (Gmail SMTP by default) |
+| `SECRET_KEY` | yes on Vercel | Signs session tokens |
 
 ## Local development
 
@@ -34,7 +33,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs the pytest suite against Postgr
 
 ## API (all JSON, `Authorization: Bearer <token>` except auth routes)
 
-- `POST /api/auth/register | login | forgot-password | verify-code | reset-password`
+- `POST /api/auth/register | login`
 - `GET/PATCH /api/me`, `POST /api/me/password`, `PUT /api/me/setup`
 - `GET/POST /api/categories`, `PATCH/DELETE /api/categories/<id>` (deleting moves expenses to "Other")
 - `GET/POST /api/expenses`, `PATCH/DELETE /api/expenses/<id>`

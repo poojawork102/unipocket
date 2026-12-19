@@ -17,16 +17,9 @@ if not SECRET_KEY:
     log.warning("SECRET_KEY not set; using a temporary key for this process")
 
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", 7 * 24 * 3600))
-RESET_TOKEN_TTL_SECONDS = 15 * 60
-RESET_CODE_TTL_MINUTES = 10
-RESET_CODE_MAX_ATTEMPTS = 5
 
 ALLOWED_EMAIL_DOMAIN = os.getenv("ALLOWED_EMAIL_DOMAIN", "mitwpu.edu.in")
 
-SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.getenv("SMTP_PORT", 587))
-SMTP_EMAIL = os.getenv("SMTP_EMAIL")
-SMTP_PASSWORD = os.getenv("SMTP_PASSWORD")
 
 DEFAULT_CATEGORIES = ["Food", "Travel", "Books", "Entertainment", "Other"]
 FALLBACK_CATEGORY = "Other"

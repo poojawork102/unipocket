@@ -115,6 +115,9 @@ MIGRATIONS = [
         );
         CREATE INDEX IF NOT EXISTS password_reset_codes_student_idx ON password_reset_codes (student_id, id DESC);
     """),
+    (5, "remove password reset codes", """
+        DROP TABLE IF EXISTS password_reset_codes;
+    """),
 ]
 
 

@@ -7,13 +7,11 @@ import pytest
 TEST_DB = os.getenv("TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/unipocket_test")
 os.environ["POSTGRES_URL"] = TEST_DB
 os.environ.setdefault("SECRET_KEY", "test-secret")
-os.environ["SMTP_EMAIL"] = "noreply@example.com"
-os.environ["SMTP_PASSWORD"] = "test"
 os.environ.pop("VERCEL", None)
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 
-from _lib import db, emailer, security  # noqa: E402
+from _lib import db, security  # noqa: E402
 from _lib.app import create_app  # noqa: E402
 
 PASSWORD = "Password123"
@@ -38,13 +36,6 @@ def app():
 @pytest.fixture
 def client(app):
     return app.test_client()
-
-
-@pytest.fixture
-def sent_codes(monkeypatch):
-    sent = []
-    monkeypatch.setattr(emailer, "send_reset_code", lambda to, name, code: sent.append((to, code)))
-    return sent
 
 
 class Api:

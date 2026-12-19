@@ -3,7 +3,6 @@
 Reads settings from api/.env (copy from Vercel with `vercel env pull api/.env`):
   POSTGRES_URL   required
   SECRET_KEY     optional locally (sessions reset on restart without it)
-  SMTP_EMAIL / SMTP_PASSWORD   optional, needed for password-reset emails
 
 Run the frontend with `cd frontend && npm start`; it proxies /api to this server.
 """
