@@ -3,7 +3,7 @@ import {
   Wallet, PlusCircle, ArrowUpRight,
   PiggyBank, Target, Lightbulb, Moon, Sun, SignOut,
   UserPlus, SignIn, ChatCircleText, CalendarBlank, User, X,
-  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle, WarningCircle, Info, Microphone, Stop
+  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle, WarningCircle, Info, Microphone, Stop, FilePdf, CaretLeft, CaretRight, FileText
 } from "@phosphor-icons/react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from "recharts";
 import api, {
@@ -48,7 +48,7 @@ function AppMain() {
   // Disables a form's submit button while its request is in flight (no double submits).
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const TAB_TITLES = { dashboard: "Dashboard", transactions: "Transactions", budgets: "Budgets & Savings", analytics: "Analytics", profile: "Profile" };
+  const TAB_TITLES = { dashboard: "Dashboard", transactions: "Transactions", budgets: "Budgets & Savings", analytics: "Analytics", reports: "Reports", profile: "Profile" };
   useEffect(() => {
     if (!user) document.title = authMode === "login" ? "Log in | UniPocket" : "Create your account | UniPocket";
     else if (!user.setup_completed || setupReopened) document.title = "Setup | UniPocket";
@@ -171,6 +171,35 @@ function AppMain() {
       category: matchedCategory && categoryNames.includes(matchedCategory) ? matchedCategory : prev.category
     }));
   };
+
+  // Reports: week / month / year summaries with guidance and a printable PDF.
+  const [reportPeriod, setReportPeriod] = useState("month");
+  const [reportAnchor, setReportAnchor] = useState(() => localDateString());
+  const [report, setReport] = useState(null);
+  const [reportError, setReportError] = useState("");
+
+  useEffect(() => {
+    if (activeTab !== "reports" || !user) return undefined;
+    let cancelled = false;
+    setReportError("");
+    api.get("/reports", { params: { period: reportPeriod, anchor: reportAnchor } })
+      .then(res => { if (!cancelled) setReport(res.data); })
+      .catch(err => { if (!cancelled) setReportError(errorMessage(err, "Couldn't load the report.")); });
+    return () => { cancelled = true; };
+  }, [activeTab, reportPeriod, reportAnchor, user, expenses]);
+
+  const shiftReport = (dir) => {
+    const d = new Date(reportAnchor + "T00:00:00");
+    if (reportPeriod === "week") d.setDate(d.getDate() + 7 * dir);
+    else if (reportPeriod === "month") d.setMonth(d.getMonth() + dir, 1);
+    else d.setFullYear(d.getFullYear() + dir, 0, 1);
+    const next = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (next > localDateString() && dir > 0) return;
+    setReportAnchor(next);
+  };
+  const atLatestReport = report && report.end >= localDateString();
+  const fmtDay = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  const rupees = (n) => `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
   const [chatOpen, setChatOpen] = useState(false);
   const [chatLog, setChatLog] = useState([
@@ -915,6 +944,9 @@ function AppMain() {
           <button className={`tab-button ${activeTab === "analytics" ? "active" : ""}`} onClick={() => setActiveTab("analytics")}>
             <ChartBar size={18} weight="bold" /> Analytics
           </button>
+          <button className={`tab-button ${activeTab === "reports" ? "active" : ""}`} onClick={() => setActiveTab("reports")}>
+            <FileText size={18} weight="bold" /> Reports
+          </button>
         </nav>
       </header>
 
@@ -1462,6 +1494,94 @@ function AppMain() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* TAB 5: REPORTS */}
+      {activeTab === "reports" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
+          <div className="nb-card report-screen">
+            <div className="report-head">
+              <h3 style={{ margin: 0 }}>Reports</h3>
+              <div className="view-switcher" role="group" aria-label="Report period">
+                {["week", "month", "year"].map(p => (
+                  <button key={p} className={`view-switcher-btn ${reportPeriod === p ? "active" : ""}`}
+                    onClick={() => { setReportPeriod(p); setReportAnchor(localDateString()); }}>
+                    {p === "week" ? "Weekly" : p === "month" ? "Monthly" : "Yearly"}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="icon-btn" aria-label="Download PDF report" title="Download PDF"
+                disabled={!report} onClick={() => window.print()}>
+                <FilePdf size={20} weight="bold" />
+              </button>
+            </div>
+            <div className="report-nav">
+              <button type="button" className="icon-btn" aria-label="Previous period" onClick={() => shiftReport(-1)}><CaretLeft size={16} weight="bold" /></button>
+              <strong>{report ? `${fmtDay(report.start)} to ${fmtDay(report.end)}` : "Loading..."}</strong>
+              <button type="button" className="icon-btn" aria-label="Next period" disabled={atLatestReport} onClick={() => shiftReport(1)}><CaretRight size={16} weight="bold" /></button>
+            </div>
+            {reportError && <p className="field-error" role="alert">{reportError}</p>}
+          </div>
+
+          {report && (<>
+            <div className="kpi-grid">
+              <div className="kpi-card"><div className="kpi-card-header"><span className="kpi-title">Total spent</span></div>
+                <h2 className="kpi-value" style={{ color: "var(--destructive)" }}>{rupees(report.total)}</h2>
+                <span style={{ fontSize: "12px", opacity: 0.7 }}>{report.count} transaction{report.count === 1 ? "" : "s"}</span></div>
+              <div className="kpi-card"><div className="kpi-card-header"><span className="kpi-title">Daily average</span></div>
+                <h2 className="kpi-value">{rupees(report.daily_average)}</h2>
+                <span style={{ fontSize: "12px", opacity: 0.7 }}>over {report.elapsed_days} day{report.elapsed_days === 1 ? "" : "s"}</span></div>
+              <div className="kpi-card"><div className="kpi-card-header"><span className="kpi-title">Versus last {reportPeriod}</span></div>
+                <h2 className="kpi-value" style={{ color: report.total <= report.previous_total ? "var(--accent)" : "var(--destructive)" }}>
+                  {report.previous_total ? `${report.total >= report.previous_total ? "+" : "-"}${Math.abs(Math.round((report.total - report.previous_total) / report.previous_total * 100))}%` : "n/a"}
+                </h2>
+                <span style={{ fontSize: "12px", opacity: 0.7 }}>last: {rupees(report.previous_total)}</span></div>
+            </div>
+
+            <div className="nb-card">
+              <h3 style={{ margin: "0 0 12px 0" }}>How to spend smarter</h3>
+              <ul className="insight-list">
+                {report.insights.map((i, k) => <li key={k} className={`insight ${i.kind}`}>{i.text}</li>)}
+              </ul>
+              {report.savings_total > 0 && <p style={{ fontSize: "13px", opacity: 0.75, margin: "12px 0 0" }}>Saved so far across your goals: {rupees(report.savings_total)}</p>}
+            </div>
+
+            <div className="grid-2col">
+              <div className="nb-card">
+                <h3 style={{ margin: "0 0 12px 0" }}>By category</h3>
+                {report.by_category.length === 0 ? <p style={{ opacity: 0.7 }}>No spending in this period.</p> : report.by_category.map(c => (
+                  <div key={c.category} className="cat-bar-row">
+                    <div className="cat-bar-label"><span>{c.category}</span><span>{rupees(c.amount)} ({c.percent}%)</span></div>
+                    <div className="cat-bar"><div style={{ width: `${Math.max(2, c.percent)}%` }} /></div>
+                  </div>
+                ))}
+              </div>
+              <div className="nb-card">
+                <h3 style={{ margin: "0 0 12px 0" }}>Biggest expenses</h3>
+                {report.top_expenses.length === 0 ? <p style={{ opacity: 0.7 }}>Nothing yet.</p> : report.top_expenses.map((t, k) => (
+                  <div key={k} className="draft-row" style={{ padding: "6px 0", borderBottom: "1px solid var(--border)" }}>
+                    <span style={{ opacity: 1, overflowWrap: "anywhere" }}>{t.title} <small style={{ opacity: 0.6 }}>{t.category}, {fmtDay(t.date)}</small></span>
+                    <strong>{rupees(t.amount)}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Shown only when printing or saving as PDF */}
+            <div className="report-print" aria-hidden="true">
+              <h1>UniPocket {reportPeriod === "week" ? "weekly" : reportPeriod === "month" ? "monthly" : "yearly"} report</h1>
+              <p>{user.name} | {fmtDay(report.start)} to {fmtDay(report.end)}</p>
+              <p><strong>Total spent {rupees(report.total)}</strong> | {report.count} transactions | daily average {rupees(report.daily_average)}</p>
+              <h2>By category</h2>
+              <table><tbody>{report.by_category.map(c => <tr key={c.category}><td>{c.category}</td><td>{rupees(c.amount)}</td><td>{c.percent}%</td></tr>)}</tbody></table>
+              <h2>Guidance</h2>
+              <ul>{report.insights.map((i, k) => <li key={k}>{i.text}</li>)}</ul>
+              <h2>All transactions</h2>
+              <table><thead><tr><th>Date</th><th>Title</th><th>Category</th><th>Amount</th></tr></thead>
+                <tbody>{report.transactions.map((t, k) => <tr key={k}><td>{t.date}</td><td>{t.title}</td><td>{t.category}</td><td>₹{t.amount.toFixed(2)}</td></tr>)}</tbody></table>
+            </div>
+          </>)}
         </div>
       )}
 

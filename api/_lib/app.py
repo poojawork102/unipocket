@@ -5,7 +5,7 @@ from werkzeug.exceptions import HTTPException
 
 from . import config, db
 from .errors import ApiError
-from .routes import auth, budgets, categories, coach, expenses, profile, savings
+from .routes import auth, budgets, categories, coach, expenses, profile, reports, savings
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -15,7 +15,7 @@ def create_app():
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
     app.json.sort_keys = False
 
-    for module in (auth, profile, categories, expenses, budgets, savings, coach):
+    for module in (auth, profile, categories, expenses, budgets, savings, coach, reports):
         app.register_blueprint(module.bp)
 
     @app.get("/api/health")
