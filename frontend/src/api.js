@@ -22,7 +22,7 @@ export function saveSession(session) {
   else localStorage.removeItem(SESSION_KEY);
 }
 
-const client = axios.create({ baseURL: `${process.env.REACT_APP_BACKEND_URL || ""}/api`, timeout: 20000 });
+const client = axios.create({ baseURL: `${import.meta.env.VITE_BACKEND_URL || ""}/api`, timeout: 20000 });
 
 client.interceptors.request.use(config => {
   const session = loadSession();

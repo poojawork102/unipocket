@@ -2,7 +2,7 @@
 
 Personal finance tracker for MIT-WPU students: expenses, category budgets, savings goals and a rule-based spending coach.
 
-- **Frontend:** React (Create React App) in `frontend/`
+- **Frontend:** React 18 + Vite + Tailwind CSS in `frontend/`
 - **API:** Flask on Vercel Python functions in `api/` (entry `api/index.py`, code in `api/_lib/`)
 - **Database:** Postgres (Neon via the Vercel Marketplace). Schema is created and upgraded by versioned migrations (`schema_migrations`) on first request, guarded by an advisory lock.
 
@@ -19,7 +19,7 @@ Personal finance tracker for MIT-WPU students: expenses, category budgets, savin
 pip install -r api/requirements.txt
 echo "POSTGRES_URL=postgresql://user:pass@localhost:5432/unipocket" > api/.env   # git-ignored
 python start_backend.py            # API on :5000
-cd frontend && npm install && npm start   # UI on :3000, proxies /api
+cd frontend && npm install && npm run dev   # UI on :3000, proxies /api
 ```
 
 ## Tests and CI

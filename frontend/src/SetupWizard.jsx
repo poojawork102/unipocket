@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import api, { errorMessage } from "./api";
-import CategoryManager from "./CategoryManager";
+import CategoryManager from "./CategoryManager.jsx";
 
 const STEPS = ["Categories", "Budgets", "Review"];
 
