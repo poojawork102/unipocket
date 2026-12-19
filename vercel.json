@@ -1,5 +1,5 @@
 {
-  "buildCommand": "cd frontend && npm ci && INLINE_RUNTIME_CHUNK=false GENERATE_SOURCEMAP=false CI=false npm run build",
+  "buildCommand": "cd frontend && npm ci && npm run build",
   "outputDirectory": "frontend/build",
   "functions": {
     "api/index.py": {

@@ -1,17 +1,17 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Wallet, PlusCircle, ArrowUpRight,
   PiggyBank, Target, Lightbulb, Moon, Sun, SignOut,
   UserPlus, SignIn, ChatCircleText, CalendarBlank, User, X,
-  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle
+  Receipt, ChartBar, Compass, Sparkle, ArrowsClockwise, PencilSimple, Trash, CheckCircle, WarningCircle, Info
 } from "@phosphor-icons/react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell } from "recharts";
 import api, {
   loadSession, saveSession, setSessionExpiredHandler, errorMessage, errorField,
   localDateString, EMAIL_DOMAIN, EMAIL_PATTERN, STUDENT_ID_PATTERN
 } from "./api";
-import SetupWizard from "./SetupWizard";
-import CategoryManager from "./CategoryManager";
+import SetupWizard from "./SetupWizard.jsx";
+import CategoryManager from "./CategoryManager.jsx";
 import "./App.css";
 
 const EMPTY_AUTH_FORM = { student_id: "", name: "", email: "", password: "", confirm_password: "", contact_number: "" };
@@ -35,8 +35,8 @@ function validateAuthForm(form, mode) {
   return errors;
 }
 
-export default function App() {
-  const [theme, setTheme] = useState("dark");
+function AppMain() {
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem("unipocket_theme") === "light" ? "light" : "dark"; } catch { return "dark"; } });
   const [user, setUser] = useState(() => loadSession()?.user || null);
   const [authMode, setAuthMode] = useState("login"); // login or signup
   const [activeTab, setActiveTab] = useState("dashboard"); // dashboard, transactions, budgets, analytics, profile
@@ -45,6 +45,22 @@ export default function App() {
   const [setupReopened, setSetupReopened] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [authLoading, setAuthLoading] = useState(false);
+  // Disables a form's submit button while its request is in flight (no double submits).
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const TAB_TITLES = { dashboard: "Dashboard", transactions: "Transactions", budgets: "Budgets & Savings", analytics: "Analytics", profile: "Profile" };
+  useEffect(() => {
+    if (!user) document.title = authMode === "login" ? "Log in | UniPocket" : "Create your account | UniPocket";
+    else if (!user.setup_completed || setupReopened) document.title = "Setup | UniPocket";
+    else document.title = `${TAB_TITLES[activeTab] || "UniPocket"} | UniPocket`;
+  }, [user, authMode, activeTab, setupReopened]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const withBusy = (fn) => async (...args) => {
+    if (busyRef.current) { args[0]?.preventDefault?.(); return; }
+    busyRef.current = true;
+    setBusy(true);
+    try { await fn(...args); } finally { busyRef.current = false; setBusy(false); }
+  };
   const [registeredEmail, setRegisteredEmail] = useState(null);
 
   // Month Selection State (Format: YYYY-MM)
@@ -93,11 +109,11 @@ export default function App() {
 
   // Preset 1-Tap Quick Expenses Data
   const QUICK_PRESETS = [
-    { title: "Chai", amount: 30, category: "Food", icon: "☕" },
-    { title: "Canteen", amount: 50, category: "Food", icon: "🍱" },
-    { title: "Snacks", amount: 100, category: "Food", icon: "🍿" },
-    { title: "Transport", amount: 200, category: "Travel", icon: "🛺" },
-    { title: "Zomato", amount: 150, category: "Food", icon: "🍕" },
+    { title: "Chai", amount: 30, category: "Food", },
+    { title: "Canteen", amount: 50, category: "Food", },
+    { title: "Snacks", amount: 100, category: "Food", },
+    { title: "Transport", amount: 200, category: "Travel", },
+    { title: "Zomato", amount: 150, category: "Food", },
   ];
 
   // Toasts: { type: "success" | "error" | "info", undoExpenseId? }
@@ -165,6 +181,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem("unipocket_theme", theme); } catch { /* storage unavailable */ }
   }, [theme]);
 
   useEffect(() => {
@@ -270,7 +287,7 @@ export default function App() {
       .reduce((acc, item) => ({ ...acc, [item.category]: (acc[item.category] || 0) + item.amount }), {});
     const breached = budgets.filter(b => (monthSpent[b.category] || 0) > b.amount_limit).map(b => b.category);
     setIsBreachedState(breached.length > 0);
-    setAlertMsg(breached.length > 0 ? `⚠️ Over budget in: ${breached.join(", ")}` : "");
+    setAlertMsg(breached.length > 0 ? `Over budget in: ${breached.join(", ")}` : "");
   }, [expenses, budgets, selectedMonth]);
 
   const fetchAiTip = async () => {
@@ -437,7 +454,7 @@ export default function App() {
       await refreshData();
       if (direction === "deposit" && res.data.current_saved >= res.data.target_amount) {
         triggerConfetti();
-        notify(`🎉 You reached your ${goal.goal_name} goal!`);
+        notify(`You reached your ${goal.goal_name} goal.`);
       }
     } catch (err) {
       notifyError(err, "Couldn't update that goal.");
@@ -536,7 +553,7 @@ export default function App() {
 
     if (monthlyTotalSpent > totalBudgetCap && totalBudgetCap > 0) {
       return {
-        text: `🔴 Budget exceeded by ₹${(monthlyTotalSpent - totalBudgetCap).toFixed(0)}! Hold back on extra spends for the rest of the month.`,
+        text: `Budget exceeded by ₹${(monthlyTotalSpent - totalBudgetCap).toFixed(0)}! Hold back on extra spends for the rest of the month.`,
         subtext: `${daysLeft} days remaining in current billing cycle • Total Limit: ₹${totalBudgetCap.toFixed(0)}`,
         mode: "danger"
       };
@@ -544,7 +561,7 @@ export default function App() {
 
     if (totalBudgetCap === 0) {
       return {
-        text: "🌱 Set category budget caps to enable instant plain-English financial health status!",
+        text: "Set category budgets to see how you are doing each month.",
         subtext: "Configure your category limits under the Budgets & Savings tab.",
         mode: "safe"
       };
@@ -553,14 +570,14 @@ export default function App() {
     const safeDaily = remainingBudget / daysLeft;
     if (safeDaily < 50) {
       return {
-        text: `🟡 Tight Budget Alert! Safe to spend ₹${safeDaily.toFixed(0)}/day for the next ${daysLeft} days.`,
+        text: `Tight budget. Safe to spend ₹${safeDaily.toFixed(0)}/day for the next ${daysLeft} days.`,
         subtext: `₹${remainingBudget.toFixed(0)} budget left out of ₹${totalBudgetCap.toFixed(0)} configured caps`,
         mode: "warning"
       };
     }
 
     return {
-      text: `🟢 Safe to spend ₹${safeDaily.toFixed(0)} today!`,
+      text: `Safe to spend ₹${safeDaily.toFixed(0)} today!`,
       subtext: `₹${remainingBudget.toFixed(0)} budget remaining across ${daysLeft} days left in this month`,
       mode: "safe"
     };
@@ -587,7 +604,7 @@ export default function App() {
     amount: categoryDataMap[key]
   }));
 
-  const colors = ["#ccff00", "#06b6d4", "#8b5cf6", "#f97316", "#ec4899", "#10b981"];
+  const colors = ["#A8D5BA", "#6B8FB3", "#B88A4A", "#B5705F", "#8A8FB5", "#7FA58F"];
 
   // Monthly Calendar Calculations
   const getCalendarDays = () => {
@@ -623,8 +640,8 @@ export default function App() {
       <div className="app-container" style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: "100vh" }}>
         <div className="nb-card" style={{ width: "100%", maxWidth: "440px", padding: "32px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px" }}>
-            <div style={{ background: "var(--primary)", padding: "10px", borderRadius: "10px", display: "flex", border: "2px solid #000" }}>
-              <Wallet size={32} weight="fill" style={{ color: "#000000" }} />
+            <div style={{ background: "var(--primary)", padding: "10px", borderRadius: "10px", display: "flex", border: "none" }}>
+              <Wallet size={32} weight="fill" style={{ color: "var(--on-primary)" }} />
             </div>
             <div>
               <h1 style={{ margin: 0, fontSize: "28px" }}>UniPocket</h1>
@@ -632,7 +649,7 @@ export default function App() {
             </div>
           </div>
           <p style={{ fontSize: "14px", lineHeight: "1.5", color: "var(--fg)", marginBottom: "24px" }}>
-            Responsive multi-tab platform for intelligent budget tracking, visual savings goals, and real-time AI guidance.
+            Responsive multi-tab platform for simple budget tracking, visual savings goals, and plain-English spending tips.
           </p>
 
           <h2 style={{ fontSize: "18px", margin: "0 0 14px" }}>{authMode === "login" ? "Log in" : "Create your account"}</h2>
@@ -700,7 +717,7 @@ export default function App() {
         {registeredEmail && (
           <div className="legal-overlay" role="dialog" aria-modal="true" aria-labelledby="registered-title">
             <div className="legal-modal" style={{ maxWidth: "400px", textAlign: "center" }}>
-              <CheckCircle size={56} weight="fill" style={{ color: "var(--primary)" }} />
+              <CheckCircle size={56} weight="fill" style={{ color: "var(--accent)", display: "block", margin: "0 auto" }} />
               <h2 id="registered-title" style={{ margin: "8px 0", fontSize: "22px" }}>Account created!</h2>
               <p style={{ fontSize: "14px", lineHeight: 1.5 }}>
                 Your UniPocket account for <strong>{registeredEmail}</strong> is ready. Log in to set up your categories and budgets.
@@ -728,7 +745,7 @@ export default function App() {
             <div className="legal-modal" onClick={e => e.stopPropagation()}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
                 <h2 style={{ margin: 0, fontSize: "20px" }}>{legalModal === "privacy" ? "Privacy Policy" : "Terms of Service"}</h2>
-                <button onClick={() => setLegalModal(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "20px", color: "var(--fg)" }}>✕</button>
+                <button onClick={() => setLegalModal(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "20px", color: "var(--fg)" }}><X size={18} /></button>
               </div>
               <div className="legal-content">
                 {legalModal === "privacy" ? (
@@ -795,12 +812,13 @@ export default function App() {
       <header className="nb-card header-card">
         <div className="header-top">
           <div className="brand-title">
-            <div style={{ background: "var(--primary)", padding: "8px", borderRadius: "10px", display: "flex", border: "2px solid var(--border)" }}>
-              <Wallet size={26} weight="fill" style={{ color: "#000000" }} />
-            </div>
+            <button type="button" className="logo-btn" aria-label="UniPocket home" onClick={() => setActiveTab("dashboard")}
+              style={{ background: "var(--primary)", padding: "8px", borderRadius: "10px", display: "flex", border: "2px solid var(--border)", cursor: "pointer" }}>
+              <Wallet size={26} weight="fill" style={{ color: "var(--on-primary)" }} />
+            </button>
             <div>
               <h1 style={{ fontSize: "24px", margin: 0 }}>UniPocket</h1>
-              <span style={{ fontSize: "11px", fontWeight: "700", opacity: 0.8, letterSpacing: "0.05em" }}>WELCOME, {user.name.toUpperCase()}</span>
+              <span style={{ fontSize: "11px", fontWeight: "700", opacity: 0.8, letterSpacing: "0.05em" }}>Welcome, {user.name}</span>
             </div>
           </div>
 
@@ -833,13 +851,13 @@ export default function App() {
             <CalendarBlank size={18} weight="bold" /> Dashboard
           </button>
           <button className={`tab-button ${activeTab === "transactions" ? "active" : ""}`} onClick={() => setActiveTab("transactions")}>
-            <Receipt size={18} weight="bold" /> Transactions & Ledger
+            <Receipt size={18} weight="bold" /> Transactions
           </button>
           <button className={`tab-button ${activeTab === "budgets" ? "active" : ""}`} onClick={() => setActiveTab("budgets")}>
             <PiggyBank size={18} weight="bold" /> Budgets & Savings
           </button>
           <button className={`tab-button ${activeTab === "analytics" ? "active" : ""}`} onClick={() => setActiveTab("analytics")}>
-            <ChartBar size={18} weight="bold" /> Analytics & Matrix
+            <ChartBar size={18} weight="bold" /> Analytics
           </button>
         </nav>
       </header>
@@ -848,7 +866,7 @@ export default function App() {
       {alertMsg && (
         <div className="alert-banner">
           <span>{alertMsg}</span>
-          <button onClick={() => setAlertMsg("")}>✕</button>
+          <button onClick={() => setAlertMsg("")}><X size={18} /></button>
         </div>
       )}
 
@@ -866,12 +884,12 @@ export default function App() {
           {/* AI INSIGHT BANNER */}
           <div className={`ai-banner ${isBreachedState ? "breached" : ""}`}>
             <div className="ai-banner-content">
-              <div style={{ background: isBreachedState ? "var(--destructive)" : "var(--primary)", padding: "8px", borderRadius: "8px", border: "2px solid #000" }}>
-                <Sparkle size={24} weight="fill" style={{ color: isBreachedState ? "#ffffff" : "#000000" }} />
+              <div style={{ background: isBreachedState ? "var(--destructive)" : "var(--primary)", padding: "8px", borderRadius: "8px", border: "none" }}>
+                <Sparkle size={24} weight="fill" style={{ color: isBreachedState ? "#ffffff" : "var(--on-primary)" }} />
               </div>
               <div>
-                <span style={{ fontSize: "11px", fontWeight: "800", textTransform: "uppercase", letterSpacing: "0.05em", color: isBreachedState ? "var(--destructive)" : "var(--accent)" }}>
-                  {isBreachedState ? "⚠️ CRITICAL BUDGET BREACH WARNING" : "LIVE AI MONEY INSIGHT"}
+                <span style={{ fontSize: "11px", fontWeight: "800", letterSpacing: "0.05em", color: isBreachedState ? "var(--destructive)" : "var(--accent)" }}>
+                  {isBreachedState ? "Over budget" : "Money insight"}
                 </span>
                 <div className="ai-banner-text">{aiTip}</div>
               </div>
@@ -885,13 +903,13 @@ export default function App() {
           <div className="nb-card" style={{ padding: "16px 20px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span className="quick-preset-label">⚡ 1-TAP QUICK EXPENSE:</span>
+                <span className="quick-preset-label">Quick add</span>
                 <span style={{ fontSize: "12px", opacity: 0.7 }}>Log preset spends in one click</span>
               </div>
               <div className="quick-presets-container" style={{ marginTop: 0 }}>
                 {QUICK_PRESETS.map((p, idx) => (
                   <button key={idx} className="quick-preset-btn" onClick={() => handleQuickExpense(p)}>
-                    <span>{p.icon}</span> +₹{p.amount} {p.title}
+                    +₹{p.amount} {p.title}
                   </button>
                 ))}
               </div>
@@ -900,7 +918,7 @@ export default function App() {
 
           {/* SIMPLIFIED VIEW SWITCHER & TOP KPI ROW */}
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px" }}>
-            <h3 style={{ margin: 0 }}>FINANCIAL OVERVIEW MATRIX</h3>
+            <h3 style={{ margin: 0 }}>Overview</h3>
             <div className="view-switcher-bar">
               <button className={`view-switcher-btn ${viewPeriod === "all" ? "active" : ""}`} onClick={() => setViewPeriod("all")}>All-Time</button>
               <button className={`view-switcher-btn ${viewPeriod === "month" ? "active" : ""}`} onClick={() => setViewPeriod("month")}>This Month</button>
@@ -925,7 +943,7 @@ export default function App() {
             <div className="kpi-card">
               <div className="kpi-card-header">
                 <span className="kpi-title">Remaining Budget</span>
-                <div className="kpi-icon" style={{ background: "rgba(6, 182, 212, 0.15)", color: "var(--accent)" }}>
+                <div className="kpi-icon" style={{ background: "rgba(46, 125, 107, 0.15)", color: "var(--accent)" }}>
                   <Compass size={22} weight="bold" />
                 </div>
               </div>
@@ -938,12 +956,12 @@ export default function App() {
             <div className="kpi-card">
               <div className="kpi-card-header">
                 <span className="kpi-title">Savings Goal Progress</span>
-                <div className="kpi-icon" style={{ background: "rgba(204, 255, 0, 0.15)", color: "var(--primary)" }}>
+                <div className="kpi-icon" style={{ background: "rgba(168, 213, 186, 0.15)", color: "var(--accent)" }}>
                   <Target size={22} weight="bold" />
                 </div>
               </div>
               <div>
-                <h2 className="kpi-value" style={{ color: "var(--primary)" }}>₹{totalSaved.toFixed(0)} <span style={{ fontSize: "14px", color: "var(--fg)", opacity: 0.6 }}>/ ₹{totalSavingsTarget.toFixed(0)}</span></h2>
+                <h2 className="kpi-value" style={{ color: "var(--accent)" }}>₹{totalSaved.toFixed(0)} <span style={{ fontSize: "14px", color: "var(--fg)", opacity: 0.6 }}>/ ₹{totalSavingsTarget.toFixed(0)}</span></h2>
                 <div className="bar-track" style={{ marginTop: "8px" }}>
                   <div className="bar-fill" style={{ width: `${overallSavingsProgress}%`, background: "var(--primary)" }} />
                 </div>
@@ -955,7 +973,7 @@ export default function App() {
           <div className="nb-card calendar-container">
             <div className="calendar-header">
               <div>
-                <h3 style={{ margin: 0 }}>MONTHLY EXPENSES CALENDAR 📅</h3>
+                <h3 style={{ margin: 0 }}>Monthly expense calendar</h3>
                 <span style={{ fontSize: "12px", opacity: 0.7 }}>Visual breakdown of daily cash outflows</span>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
@@ -999,13 +1017,13 @@ export default function App() {
       {/* TAB 2: TRANSACTIONS & LEDGER */}
       {activeTab === "transactions" && (
         <div className="grid-2col">
-          {/* LEFT COLUMN: RECORD NEW TRANSACTION FORM */}
+          {/* LEFT COLUMN: Add a transaction FORM */}
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
-              <PlusCircle size={22} weight="bold" style={{ color: "var(--primary)" }} /> RECORD NEW TRANSACTION
+              <PlusCircle size={22} weight="bold" style={{ color: "var(--accent)" }} /> Add a transaction
             </h3>
 
-            <form onSubmit={handleAddExpense} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+            <form onSubmit={withBusy(handleAddExpense)} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div>
                 <label style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Transaction Title</label>
                 <input
@@ -1013,11 +1031,12 @@ export default function App() {
                   placeholder="e.g. Chai, Zomato lunch, Uber ride, Book print"
                   className="nb-input"
                   required
+                  maxLength={100}
                   value={expenseForm.title}
                   onChange={handleTitleChange}
                 />
                 <span style={{ fontSize: "11px", opacity: 0.7, marginTop: "2px", display: "block" }}>
-                  💡 Smart Auto-Detection enabled! Category adjusts as you type.
+                  The category adjusts as you type.
                 </span>
               </div>
 
@@ -1027,7 +1046,7 @@ export default function App() {
                 <div className="quick-presets-container">
                   {QUICK_PRESETS.map((p, idx) => (
                     <button type="button" key={idx} className="quick-preset-btn" onClick={() => handleQuickExpense(p)}>
-                      <span>{p.icon}</span> +₹{p.amount} {p.title}
+                      +₹{p.amount} {p.title}
                     </button>
                   ))}
                 </div>
@@ -1066,7 +1085,7 @@ export default function App() {
                 />
               </div>
 
-              <button type="submit" className="nb-btn" style={{ marginTop: "6px" }}>
+              <button type="submit" className="nb-btn" style={{ marginTop: "6px" }} disabled={busy}>
                 <Receipt size={18} weight="bold" /> Log Expense Record
               </button>
             </form>
@@ -1075,7 +1094,7 @@ export default function App() {
           {/* RIGHT COLUMN: HISTORICAL LEDGER FEED */}
           <div className="nb-card" style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-              <h3 style={{ margin: 0 }}>HISTORICAL LEDGER FEED 📜</h3>
+              <h3 style={{ margin: 0 }}>Ledger</h3>
               <span className="sticker cyan">{filteredExpenses.length} Records</span>
             </div>
 
@@ -1088,7 +1107,7 @@ export default function App() {
                 </div>
               ) : (
                 filteredExpenses.map(item => editingExpense?.id === item.id ? (
-                  <form key={item.id} onSubmit={handleSaveExpenseEdit} className="ledger-row editing">
+                  <form key={item.id} onSubmit={withBusy(handleSaveExpenseEdit)} className="ledger-row editing">
                     <input className="nb-input" aria-label="Title" required maxLength={100} value={editingExpense.title}
                       onChange={e => setEditingExpense({ ...editingExpense, title: e.target.value })} />
                     <div style={{ display: "flex", gap: "6px" }}>
@@ -1103,19 +1122,19 @@ export default function App() {
                     </div>
                     <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end" }}>
                       <button type="button" className="nb-btn secondary-btn small" onClick={() => setEditingExpense(null)}>Cancel</button>
-                      <button type="submit" className="nb-btn small">Save</button>
+                      <button type="submit" className="nb-btn small" disabled={busy}>Save</button>
                     </div>
                   </form>
                 ) : (
                   <div key={item.id} className="ledger-row">
-                    <div>
+                    <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                       <div style={{ fontWeight: "700", fontSize: "14px" }}>{item.title}</div>
                       <div style={{ fontSize: "11px", opacity: 0.7, marginTop: "2px" }}>
                         {item.date} • <span className="sticker pink" style={{ fontSize: "10px", padding: "2px 6px" }}>{item.category}</span>
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "Space Grotesk", marginRight: "6px" }}>
+                      <span style={{ fontWeight: "900", fontSize: "16px", color: "var(--destructive)", fontFamily: "inherit", marginRight: "6px" }}>
                         -₹{item.amount.toFixed(2)}
                       </span>
                       <button type="button" className="icon-btn" aria-label={`Edit ${item.title}`} onClick={() => setEditingExpense({ ...item })}>
@@ -1138,9 +1157,9 @@ export default function App() {
         <div className="grid-2col">
           {/* LEFT COLUMN: SET CATEGORIZED BUDGET CAPS */}
           <div className="nb-card">
-            <h3 style={{ margin: "0 0 16px 0" }}>SET CATEGORIZED BUDGET CAPS 🎯</h3>
+            <h3 style={{ margin: "0 0 16px 0" }}>Set category budgets</h3>
 
-            <form onSubmit={handleSetBudget} style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
+            <form onSubmit={withBusy(handleSetBudget)} style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
               <div style={{ display: "flex", gap: "8px" }}>
                 <button
                   type="button"
@@ -1150,7 +1169,7 @@ export default function App() {
                     padding: "8px",
                     fontSize: "12px",
                     background: budgetCategoryMode === "select" ? "var(--primary)" : "var(--muted)",
-                    color: budgetCategoryMode === "select" ? "#000000" : "var(--fg)"
+                    color: budgetCategoryMode === "select" ? "var(--on-primary)" : "var(--fg)"
                   }}
                   onClick={() => setBudgetCategoryMode("select")}
                 >
@@ -1164,7 +1183,7 @@ export default function App() {
                     padding: "8px",
                     fontSize: "12px",
                     background: budgetCategoryMode === "custom" ? "var(--primary)" : "var(--muted)",
-                    color: budgetCategoryMode === "custom" ? "#000000" : "var(--fg)"
+                    color: budgetCategoryMode === "custom" ? "var(--on-primary)" : "var(--fg)"
                   }}
                   onClick={() => setBudgetCategoryMode("custom")}
                 >
@@ -1190,10 +1209,10 @@ export default function App() {
                 )}
                 <input type="number" min="1" step="0.01" placeholder="Monthly cap (₹)" className="nb-input" style={{ flex: 1 }} required value={budgetForm.limit} onChange={e => setBudgetForm({...budgetForm, limit: e.target.value})} />
               </div>
-              <button type="submit" className="nb-btn">Apply Budget Cap</button>
+              <button type="submit" className="nb-btn" disabled={busy}>Apply Budget Cap</button>
             </form>
 
-            <h4 style={{ fontSize: "14px", borderBottom: "2px dashed var(--border)", paddingBottom: "8px", marginBottom: "12px" }}>BUDGETS FOR {selectedMonth}</h4>
+            <h4 style={{ fontSize: "14px", borderBottom: "2px dashed var(--border)", paddingBottom: "8px", marginBottom: "12px" }}>Budgets for {selectedMonth}</h4>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               {budgets.length === 0 && <p style={{ fontSize: "13px", opacity: 0.7 }}>No active budget limits configured yet.</p>}
@@ -1222,7 +1241,7 @@ export default function App() {
                     <div className="bar-track">
                       <div className="bar-fill" style={{ width: `${ratio}%`, background: isBreached ? "var(--destructive)" : "var(--primary)" }} />
                     </div>
-                    {isBreached && <div style={{ color: "var(--destructive)", fontSize: "11px", fontWeight: "bold", marginTop: "4px" }}>⚠️ Cap exceeded by ₹{(currentSpent - b.amount_limit).toFixed(0)}!</div>}
+                    {isBreached && <div style={{ color: "var(--destructive)", fontSize: "11px", fontWeight: "bold", marginTop: "4px" }}>⚠ Cap exceeded by ₹{(currentSpent - b.amount_limit).toFixed(0)}!</div>}
                   </div>
                 );
               })}
@@ -1232,10 +1251,10 @@ export default function App() {
           {/* RIGHT COLUMN: SAVINGS GOAL JARS CONTAINER */}
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
-              <PiggyBank size={24} weight="bold" style={{ color: "var(--accent)" }} /> SAVINGS GOAL JARS 🍯
+              <PiggyBank size={24} weight="bold" style={{ color: "var(--accent)" }} /> Savings goals
             </h3>
 
-            <form onSubmit={handleAddSavingsGoal} style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
+            <form onSubmit={withBusy(handleAddSavingsGoal)} style={{ display: "flex", gap: "10px", marginBottom: "20px" }}>
               <input
                 type="text"
                 placeholder="Goal (e.g. Laptop, Trip)"
@@ -1254,7 +1273,7 @@ export default function App() {
                 value={savingsForm.target_amount}
                 onChange={e => setSavingsForm({...savingsForm, target_amount: e.target.value})}
               />
-              <button type="submit" className="nb-btn">Create</button>
+              <button type="submit" className="nb-btn" disabled={busy}>Create</button>
             </form>
 
             {savings.length === 0 ? (
@@ -1286,7 +1305,7 @@ export default function App() {
 
                       {isCompleted && (
                         <span className="sticker pink" style={{ fontSize: "10px", padding: "4px", width: "100%", textAlign: "center", marginBottom: "6px" }}>
-                          🎉 GOAL MET!
+                          Goal met
                         </span>
                       )}
                       <input
@@ -1321,7 +1340,7 @@ export default function App() {
 
       {activeTab === "budgets" && (
         <div className="nb-card">
-          <h3 style={{ margin: "0 0 6px 0" }}>MANAGE CATEGORIES</h3>
+          <h3 style={{ margin: "0 0 6px 0" }}>Manage categories</h3>
           <p style={{ fontSize: "13px", opacity: 0.8, marginTop: 0 }}>
             Rename or delete categories. Expenses in a deleted category move to "Other".
           </p>
@@ -1334,7 +1353,7 @@ export default function App() {
         <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
           <div className="nb-card">
             <h3 style={{ margin: "0 0 16px 0", display: "flex", alignItems: "center", gap: "8px" }}>
-              <ChartBar size={24} weight="bold" style={{ color: "var(--primary)" }} /> SPENDING DISTRIBUTION MATRIX 📊
+              <ChartBar size={24} weight="bold" style={{ color: "var(--accent)" }} /> Spending by category
             </h3>
 
             {chartData.length === 0 ? (
@@ -1349,9 +1368,9 @@ export default function App() {
                     <YAxis stroke="var(--fg)" tick={{ fontSize: 12, fontWeight: "bold" }} />
                     <Tooltip
                       cursor={{ fill: 'rgba(255,255,255,0.05)' }}
-                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: 'Space Grotesk' }}
+                      contentStyle={{ background: 'var(--card)', border: '2px solid var(--border)', borderRadius: '8px', fontFamily: "inherit" }}
                     />
-                    <Bar dataKey="amount" fill="#ccff00" stroke="var(--border)" strokeWidth={2} radius={[6, 6, 0, 0]} isAnimationActive={false}>
+                    <Bar dataKey="amount" fill="#A8D5BA" stroke="var(--border)" strokeWidth={1} radius={[6, 6, 0, 0]} isAnimationActive={false}>
                       {chartData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
                       ))}
@@ -1364,7 +1383,7 @@ export default function App() {
 
           {/* CATEGORY BREAKDOWN GRID */}
           <div className="nb-card">
-            <h3 style={{ margin: "0 0 16px 0" }}>CATEGORY OUTFLOW BREAKDOWN</h3>
+            <h3 style={{ margin: "0 0 16px 0" }}>Category breakdown</h3>
 
             {chartData.length === 0 ? (
               <p style={{ fontSize: "13px", opacity: 0.7 }}>No breakdown data available.</p>
@@ -1378,7 +1397,7 @@ export default function App() {
                         <span style={{ fontWeight: "700", fontSize: "14px" }}>{c.category}</span>
                         <span className="sticker" style={{ background: colors[idx % colors.length], color: "#000" }}>{pct.toFixed(1)}%</span>
                       </div>
-                      <div style={{ fontSize: "20px", fontWeight: "800", fontFamily: "Space Grotesk", color: "var(--fg)" }}>
+                      <div style={{ fontSize: "20px", fontWeight: "800", fontFamily: "inherit", color: "var(--fg)" }}>
                         ₹{c.amount.toFixed(2)}
                       </div>
                     </div>
@@ -1393,8 +1412,8 @@ export default function App() {
       {/* PROFILE SETTINGS TAB */}
       {activeTab === "profile" && (
         <div className="nb-card" style={{ maxWidth: "600px", margin: "0 auto", width: "100%" }}>
-          <h3 style={{ borderBottom: "2px solid var(--border)", paddingBottom: "12px", marginBottom: "18px" }}>USER PROFILE SETTINGS 👤</h3>
-          <form onSubmit={handleUpdateProfileSubmit} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+          <h3 style={{ borderBottom: "2px solid var(--border)", paddingBottom: "12px", marginBottom: "18px" }}>Profile </h3>
+          <form onSubmit={withBusy(handleUpdateProfileSubmit)} style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
             <div>
               <label htmlFor="profile-student-id" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Student ID</label>
               <input id="profile-student-id" type="text" className="nb-input" value={user.student_id} disabled />
@@ -1411,18 +1430,18 @@ export default function App() {
               <label htmlFor="profile-phone" style={{ display: "block", fontWeight: "bold", fontSize: "12px", marginBottom: "4px" }}>Contact number</label>
               <input id="profile-phone" type="tel" className="nb-input" value={profileForm.contact_number} onChange={e => setProfileForm({...profileForm, contact_number: e.target.value})} />
             </div>
-            <button type="submit" className="nb-btn" style={{ marginTop: "6px" }}>Save profile</button>
+            <button type="submit" className="nb-btn" style={{ marginTop: "6px" }} disabled={busy}>Save profile</button>
           </form>
 
-          <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>CHANGE PASSWORD</h4>
-          <form onSubmit={handleChangePassword} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>Change password</h4>
+          <form onSubmit={withBusy(handleChangePassword)} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
             <input type="password" className="nb-input" aria-label="Current password" placeholder="Current password" autoComplete="current-password" required
               value={passwordForm.current_password} onChange={e => setPasswordForm({ ...passwordForm, current_password: e.target.value })} />
             <input type="password" className="nb-input" aria-label="New password" placeholder="New password (8+ characters, a letter and a number)" autoComplete="new-password" required minLength={8}
               value={passwordForm.new_password} onChange={e => setPasswordForm({ ...passwordForm, new_password: e.target.value })} />
             <input type="password" className="nb-input" aria-label="Confirm new password" placeholder="Confirm new password" autoComplete="new-password" required
               value={passwordForm.confirm} onChange={e => setPasswordForm({ ...passwordForm, confirm: e.target.value })} />
-            <button type="submit" className="nb-btn">Change password</button>
+            <button type="submit" className="nb-btn" disabled={busy}>Change password</button>
           </form>
 
           <h4 style={{ borderTop: "2px dashed var(--border)", paddingTop: "16px", marginTop: "24px" }}>SETUP</h4>
@@ -1433,7 +1452,7 @@ export default function App() {
 
       {/* FLOATING COLLAPSIBLE CHATBOT WIDGET */}
       <div className="chat-floating-btn" onClick={() => setChatOpen(!chatOpen)}>
-        <ChatCircleText size={30} weight="fill" style={{ color: "#000000" }} />
+        <ChatCircleText size={30} weight="fill" style={{ color: "var(--on-primary)" }} />
       </div>
 
       {chatOpen && (
@@ -1441,13 +1460,13 @@ export default function App() {
           <div className="chat-drawer-header">
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <Lightbulb size={22} weight="fill" />
-              <span style={{ fontWeight: "800", fontSize: "14px", fontFamily: "Space Grotesk" }}>Pocky - AI Coach</span>
+              <span style={{ fontWeight: "800", fontSize: "14px", fontFamily: "inherit" }}>Pocky - AI Coach</span>
             </div>
             <button
               onClick={() => setChatOpen(false)}
               style={{ background: "none", border: "none", cursor: "pointer", display: "flex", alignItems: "center", padding: 0 }}
             >
-              <X size={20} weight="bold" style={{ color: "#000000" }} />
+              <X size={20} weight="bold" style={{ color: "var(--on-primary)" }} />
             </button>
           </div>
           <div className="chat-messages">
@@ -1473,9 +1492,9 @@ export default function App() {
 
       {/* FOOTER */}
       <footer style={{ textAlign: "center", padding: "24px 0 8px", fontSize: "12px", opacity: 0.5, borderTop: "2px dashed var(--border)", marginTop: "8px" }}>
-        <span style={{ cursor: "pointer", textDecoration: "underline" }} onClick={() => setLegalModal("privacy")}>Privacy Policy</span>
+        <button type="button" className="link-btn" onClick={() => setLegalModal("privacy")}>Privacy Policy</button>
         {" | "}
-        <span style={{ cursor: "pointer", textDecoration: "underline" }} onClick={() => setLegalModal("terms")}>Terms of Service</span>
+        <button type="button" className="link-btn" onClick={() => setLegalModal("terms")}>Terms of Service</button>
         {" | "}
         <span>UniPocket &copy; {new Date().getFullYear()}</span>
       </footer>
@@ -1496,7 +1515,7 @@ export default function App() {
           <div className="legal-modal" onClick={e => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <h2 style={{ margin: 0, fontSize: "20px" }}>{legalModal === "privacy" ? "Privacy Policy" : "Terms of Service"}</h2>
-              <button onClick={() => setLegalModal(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "20px", color: "var(--fg)" }}>✕</button>
+              <button onClick={() => setLegalModal(null)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "20px", color: "var(--fg)" }}><X size={18} /></button>
             </div>
             <div className="legal-content">
               {legalModal === "privacy" ? (
@@ -1556,7 +1575,7 @@ function AuthField({ id, label, hint, error, children }) {
 
 function Toasts({ toasts, onUndo }) {
   if (toasts.length === 0) return null;
-  const icons = { success: "✓", error: "⚠", info: "ℹ" };
+  const icons = { success: <CheckCircle size={18} weight="fill" />, error: <WarningCircle size={18} weight="fill" />, info: <Info size={18} weight="fill" /> };
   return (
     <div className="toast-stack" role="status" aria-live="polite">
       {toasts.map(toast => (
@@ -1566,10 +1585,29 @@ function Toasts({ toasts, onUndo }) {
             <span>{toast.message}</span>
           </div>
           {toast.undoExpenseId && (
-            <button className="toast-undo-btn" onClick={() => onUndo(toast.id, toast.undoExpenseId)}>UNDO</button>
+            <button className="toast-undo-btn" onClick={() => onUndo(toast.id, toast.undoExpenseId)}>Undo</button>
           )}
         </div>
       ))}
     </div>
   );
+}
+
+
+function NotFound() {
+  useEffect(() => { document.title = "Page not found | UniPocket"; }, []);
+  return (
+    <div className="app-container" style={{ minHeight: "100vh", justifyContent: "center", alignItems: "center", textAlign: "center" }}>
+      <div className="nb-card" style={{ maxWidth: "420px", padding: "32px" }}>
+        <h1 style={{ fontSize: "56px", margin: "0 0 8px" }}>404</h1>
+        <p style={{ margin: "0 0 20px" }}>That page doesn't exist. Head back to UniPocket and carry on.</p>
+        <a className="nb-btn" href="/" style={{ display: "inline-flex", textDecoration: "none" }}>Back to UniPocket</a>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  return path === "/" || path === "/index.html" ? <AppMain /> : <NotFound />;
 }

@@ -129,11 +129,11 @@ async function check(name, fn) {
 
     await check("setup: Finish lands on the dashboard", async () => {
       await page.getByRole("button", { name: "Finish setup" }).click();
-      await expect(page.getByRole("button", { name: /Transactions & Ledger/ }));
+      await expect(page.getByRole("button", { name: /^Transactions$/ }));
     });
 
     await check("REGRESSION: logging an expense stays on the app (does not return to setup)", async () => {
-      await page.getByRole("button", { name: /Transactions & Ledger/ }).click();
+      await page.getByRole("button", { name: /^Transactions$/ }).click();
       await page.getByPlaceholder("e.g. Chai, Zomato lunch").fill("Zomato lunch");
       const category = await page.locator("form select.nb-select").first().inputValue();
       if (category !== "Food") throw new Error(`auto-detected category was ${category}`);
@@ -164,7 +164,7 @@ async function check(name, fn) {
 
     await check("reload keeps the session and does not show setup", async () => {
       await page.reload();
-      await expect(page.getByRole("button", { name: /Transactions & Ledger/ }));
+      await expect(page.getByRole("button", { name: /^Transactions$/ }));
       if (await page.getByText(/Step \d of 3/).count()) throw new Error("setup wizard reappeared after reload");
     });
 
@@ -182,7 +182,7 @@ async function check(name, fn) {
     await check("budgets tab: manage categories later (delete moves expenses to Other)", async () => {
       await page.getByRole("button", { name: "Delete Food" }).click();
       await expect(page.locator(".toast-item", { hasText: "moved to 'Other'" }));
-      await page.getByRole("button", { name: /Transactions & Ledger/ }).click();
+      await page.getByRole("button", { name: /^Transactions$/ }).click();
       await expect(page.locator(".ledger-row", { hasText: "Other" }));
       await page.getByRole("button", { name: /Budgets & Savings/ }).click();
     });
@@ -240,7 +240,7 @@ async function check(name, fn) {
       await page.getByRole("button", { name: "Open setup wizard" }).click();
       await expect(page.getByText("Step 1 of 3"));
       await page.getByRole("button", { name: /Close and go back/ }).click();
-      await expect(page.getByRole("button", { name: /Transactions & Ledger/ }));
+      await expect(page.getByRole("button", { name: /^Transactions$/ }));
     });
 
     await check("logout, then log in with the new password", async () => {
@@ -248,7 +248,7 @@ async function check(name, fn) {
       await page.fill("#auth-email", "riya.sharma@mitwpu.edu.in");
       await page.fill("#auth-password", "NewPass456");
       await page.getByRole("button", { name: /^Log in$/ }).click();
-      await expect(page.getByRole("button", { name: /Transactions & Ledger/ }));
+      await expect(page.getByRole("button", { name: /^Transactions$/ }));
       await page.getByRole("button", { name: /Exit/ }).click();
     });
 
@@ -275,7 +275,7 @@ async function check(name, fn) {
     });
 
     await check("second user sees none of the first user's data", async () => {
-      await page.getByRole("button", { name: /Transactions & Ledger/ }).click();
+      await page.getByRole("button", { name: /^Transactions$/ }).click();
       if (await page.locator(".ledger-row", { hasText: "Zomato" }).count()) throw new Error("data leak");
     });
 

@@ -2,6 +2,7 @@
 
 Reads settings from api/.env (copy from Vercel with `vercel env pull api/.env`):
   POSTGRES_URL   required
+  FLASK_DEBUG=1  optional, enables the reloader and debugger (never in production)
   SECRET_KEY     optional locally (sessions reset on restart without it)
 
 Run the frontend with `cd frontend && npm start`; it proxies /api to this server.
@@ -25,4 +26,4 @@ from _lib.app import create_app  # noqa: E402
 if __name__ == "__main__":
     if not (os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL")):
         sys.exit("POSTGRES_URL is not set. Add it to api/.env")
-    create_app().run(debug=True, port=5000)
+    create_app().run(debug=os.getenv("FLASK_DEBUG") == "1", port=5000)

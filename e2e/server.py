@@ -30,6 +30,8 @@ def vercel_headers(response):
 @app.get("/", defaults={"path": ""})
 @app.get("/<path:path>")
 def spa(path):
+    if path.startswith("api/"):
+        return {"error": "Endpoint not found"}, 404
     if path and os.path.isfile(os.path.join(BUILD, path)):
         return send_from_directory(BUILD, path)
     return send_from_directory(BUILD, "index.html")
