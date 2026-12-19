@@ -118,6 +118,14 @@ MIGRATIONS = [
     (5, "remove password reset codes", """
         DROP TABLE IF EXISTS password_reset_codes;
     """),
+    (6, "login failure tracking", """
+        CREATE TABLE IF NOT EXISTS login_failures (
+            id BIGSERIAL PRIMARY KEY,
+            email VARCHAR(100) NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS login_failures_email_idx ON login_failures (email, created_at DESC);
+    """),
 ]
 
 

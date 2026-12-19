@@ -1,6 +1,7 @@
 import pytest
 
 from conftest import PASSWORD, Api, login, register
+from _lib import security
 
 
 def test_health(client):
@@ -91,9 +92,9 @@ def test_login_wrong_password_and_unknown_user(client):
 
 def test_login_rate_limited(client):
     register(client)
-    codes = [login(client, password="WrongPass1").status_code for _ in range(11)]
-    assert codes[:10] == [401] * 10
-    assert codes[10] == 429
+    codes = [login(client, password="WrongPass1").status_code for _ in range(9)]
+    assert codes[:8] == [401] * 8
+    assert codes[8] == 429
 
 
 @pytest.mark.parametrize("header", [None, "Bearer", "Bearer garbage", "Basic abc"])
@@ -147,3 +148,23 @@ def test_change_password_signs_out_other_sessions(client, api):
     assert second.get("/api/me").status_code == 401
     assert login(client).status_code == 401
     assert login(client, password="NewPass456").status_code == 200
+
+
+class TestLoginThrottle:
+    def test_locks_after_repeated_failures_even_with_new_rate_limiter(self, client):
+        register(client)
+        for _ in range(8):
+            assert login(client, password="WrongPass1").status_code == 401
+            security.limiter.reset()  # simulate a different serverless instance
+        res = login(client)  # correct password, but the account is temporarily locked
+        assert res.status_code == 429
+
+    def test_success_clears_failures(self, client):
+        register(client)
+        for _ in range(3):
+            login(client, password="WrongPass1")
+        assert login(client).status_code == 200
+        security.limiter.reset()  # keep the per-minute burst limiter out of this test
+        for _ in range(7):
+            assert login(client, password="WrongPass1").status_code == 401
+        assert login(client).status_code == 200

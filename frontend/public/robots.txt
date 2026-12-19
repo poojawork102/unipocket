@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://unipocket-web.vercel.app/sitemap.xml
+Sitemap: https://uni-pocket.vercel.app/sitemap.xml

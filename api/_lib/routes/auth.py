@@ -3,7 +3,7 @@ from psycopg2 import errors as pg_errors
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .. import config, db, security, serialize, validation as v
-from ..errors import ApiError, Conflict, Unauthorized, ValidationError
+from ..errors import ApiError, Conflict, TooManyRequests, Unauthorized, ValidationError
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
@@ -52,14 +52,25 @@ def login():
         raise ValidationError("Password is required", field="password")
     security.limiter.check(f"login:{security.client_ip()}:{email}", limit=10, window_seconds=60)
 
+    # Failed attempts are stored in the database so the limit holds across
+    # serverless instances (an in-memory counter would reset per instance).
     with db.transaction() as cur:
+        cur.execute("""SELECT COUNT(*) AS n FROM login_failures
+                        WHERE email = %s AND created_at > NOW() - make_interval(mins => %s)""",
+                    (email, config.LOGIN_FAILURE_WINDOW_MINUTES))
+        if cur.fetchone()["n"] >= config.LOGIN_MAX_FAILURES:
+            raise TooManyRequests("Too many failed attempts. Please wait a few minutes and try again.")
         cur.execute("SELECT * FROM users WHERE email = %s", (email,))
         user = cur.fetchone()
 
-    if not user:
-        check_password_hash(_DUMMY_HASH, password)
+    if not user or not check_password_hash(user["password"] if user else _DUMMY_HASH, password):
+        # Committed in its own transaction: raising below would roll back the insert.
+        with db.transaction() as cur:
+            cur.execute("DELETE FROM login_failures WHERE created_at < NOW() - INTERVAL '1 day'")
+            cur.execute("INSERT INTO login_failures (email) VALUES (%s)", (email,))
         raise Unauthorized("Incorrect email or password")
-    if not check_password_hash(user["password"], password):
-        raise Unauthorized("Incorrect email or password")
+
+    with db.transaction() as cur:
+        cur.execute("DELETE FROM login_failures WHERE email = %s", (email,))
 
     return jsonify({"token": security.issue_session_token(user), "user": serialize.user(user)})
